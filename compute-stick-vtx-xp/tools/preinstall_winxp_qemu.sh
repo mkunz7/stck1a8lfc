@@ -10,13 +10,34 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-OUT_IMG="${2:-$ROOT_DIR/usb_stage/winxp.img}"
-ISO_PATH="${1:-}"
+OUT_IMG="$ROOT_DIR/usb_stage/winxp.img"
+ISO_PATH=""
+QMP_SOCK=""
+HEADLESS=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --qmp)      QMP_SOCK="${2:?--qmp requires socket path}"; shift 2 ;;
+        --headless) HEADLESS=1; shift ;;
+        -h|--help)
+            echo "Usage: $0 /path/to/Windows_XP_SP3_x86.iso [output_winxp.img] [--qmp /tmp/qmp_xp_preinstall.sock] [--headless]"
+            exit 0
+            ;;
+        *)
+            if [[ -z "$ISO_PATH" ]]; then
+                ISO_PATH="$1"
+            else
+                OUT_IMG="$1"
+            fi
+            shift
+            ;;
+    esac
+done
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 if [[ -z "$ISO_PATH" || ! -f "$ISO_PATH" ]]; then
-    echo "Usage: $0 /path/to/Windows_XP_SP3_x86.iso [output_winxp.img]"
+    echo "Usage: $0 /path/to/Windows_XP_SP3_x86.iso [output_winxp.img] [--qmp /tmp/qmp_xp_preinstall.sock] [--headless]"
     exit 1
 fi
 
@@ -48,6 +69,17 @@ fi
 echo "[+] Launching QEMU with XpVtx/XpLinux-compatible PC hardware (i440FX + PIIX3 + PIIX4 + StdVGA + RTL8139 + AC97)..."
 echo "    Complete Windows XP Setup in the QEMU window; once XP reaches the Luna Desktop, shut down XP cleanly."
 
+EXTRA_ARGS=()
+if [[ -n "$QMP_SOCK" ]]; then
+    rm -f "$QMP_SOCK"
+    EXTRA_ARGS+=(-qmp "unix:$QMP_SOCK,server=on,wait=off")
+    echo "[+] QMP automation socket active at: $QMP_SOCK"
+    echo "    (Tip: run 'python3 ./tools/automate_winxp_setup_qmp.py --qmp $QMP_SOCK' in another terminal)"
+fi
+if [[ "$HEADLESS" -eq 1 ]]; then
+    EXTRA_ARGS+=(-display none)
+fi
+
 exec "$QEMU_BIN" \
     -M pc \
     -cpu pentium3 \
@@ -61,4 +93,5 @@ exec "$QEMU_BIN" \
     -drive "file=$OUT_IMG,format=raw,if=ide,index=0,media=disk" \
     -drive "file=$ISO_PATH,format=raw,if=ide,index=2,media=cdrom" \
     -boot order=dc \
-    -rtc base=localtime
+    -rtc base=localtime \
+    "${EXTRA_ARGS[@]}"

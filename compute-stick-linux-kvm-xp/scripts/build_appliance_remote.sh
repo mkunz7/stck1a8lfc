@@ -42,6 +42,27 @@ run_in_alpine() {
     fi
 }
 
+fetch_url() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$1" -o "$2"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$2" "$1"
+    else
+        echo "ERROR: Neither curl nor wget is installed on the host." >&2
+        exit 1
+    fi
+}
+
+CHROOT_MOUNTS_ACTIVE=0
+cleanup_chroot_mounts() {
+    if [ "$CHROOT_MOUNTS_ACTIVE" = "1" ] && [ -n "${C:-}" ]; then
+        umount -l "$C/dev" 2>/dev/null || umount "$C/dev" 2>/dev/null || true
+        umount -l "$C/proc" 2>/dev/null || umount "$C/proc" 2>/dev/null || true
+        CHROOT_MOUNTS_ACTIVE=0
+    fi
+}
+trap cleanup_chroot_mounts EXIT INT TERM
+
 if [ "$USE_HOST_ALPINE" = "1" ]; then
     C=""
     echo "[*] Installing Alpine build & appliance packages directly inside Alpine container..."
@@ -53,13 +74,13 @@ else
     # Auto-bootstrap Alpine x86_64 chroot via apk-tools-static if not already present!
     if [ ! -d "$C/lib/modules" ] || [ -z "$(ls -A "$C/lib/modules" 2>/dev/null || true)" ]; then
         echo "[*] Bootstrapping fresh Alpine x86_64 chroot in $C from $ALPINE_MIRROR..."
-        mkdir -p "$C/etc"
+        mkdir -p "$C/etc" "$C/proc" "$C/dev" "$C/tmp"
         cp -L /etc/resolv.conf "$C/etc/resolv.conf" 2>/dev/null || echo "nameserver 8.8.8.8" > "$C/etc/resolv.conf"
         if [ ! -x "$WORK/apk.static" ]; then
             IDX_URL="$ALPINE_MIRROR/main/x86_64/APKINDEX.tar.gz"
             echo "[*] Fetching $IDX_URL to locate apk-tools-static..."
-            curl -fsSL "$IDX_URL" -o "$WORK/APKINDEX.tar.gz"
-            APK_VER=$(tar -xzOf "$WORK/APKINDEX.tar.gz" APKINDEX | awk '
+            fetch_url "$IDX_URL" "$WORK/APKINDEX.tar.gz"
+            APK_VER=$(gzip -dc "$WORK/APKINDEX.tar.gz" | tar -xOf - APKINDEX 2>/dev/null | awk '
                 /^P:apk-tools-static$/ {found=1; next}
                 found && /^V:/ {sub(/^V:/, ""); print; exit}
             ')
@@ -68,8 +89,13 @@ else
                 exit 1
             fi
             APK_FILE="apk-tools-static-${APK_VER}.apk"
-            curl -fsSL "$ALPINE_MIRROR/main/x86_64/$APK_FILE" -o "$WORK/$APK_FILE"
-            tar -xzf "$WORK/$APK_FILE" -C "$WORK" sbin/apk.static
+            fetch_url "$ALPINE_MIRROR/main/x86_64/$APK_FILE" "$WORK/$APK_FILE"
+            # Alpine .apk v2 files are concatenated gzip streams; pipe gzip -dc into tar for universal GNU/BSD/BusyBox compatibility
+            gzip -dc "$WORK/$APK_FILE" | tar -xf - -C "$WORK" sbin/apk.static 2>/dev/null || true
+            if [ ! -f "$WORK/sbin/apk.static" ]; then
+                echo "ERROR: Failed to extract sbin/apk.static from $APK_FILE" >&2
+                exit 1
+            fi
             mv -f "$WORK/sbin/apk.static" "$WORK/apk.static"
             rmdir "$WORK/sbin" 2>/dev/null || true
             chmod +x "$WORK/apk.static"
@@ -80,12 +106,30 @@ else
             -X "$ALPINE_MIRROR/community" \
             -U --allow-untrusted --root "$C" --initdb add $ALPINE_PKGS
     fi
-    # Ensure host tools needed outside chroot (mksquashfs, zstd, cpio, depmod) exist or delegate to chroot
     cp -L /etc/resolv.conf "$C/etc/resolv.conf" 2>/dev/null || true
+    mkdir -p "$C/proc" "$C/dev" "$C/tmp"
+    if ! mountpoint -q "$C/proc" 2>/dev/null; then
+        mount -t proc proc "$C/proc" 2>/dev/null || mount --bind /proc "$C/proc" 2>/dev/null || true
+    fi
+    if ! mountpoint -q "$C/dev" 2>/dev/null; then
+        mount --bind /dev "$C/dev" 2>/dev/null || true
+    fi
+    CHROOT_MOUNTS_ACTIVE=1
 fi
 
-rm -rf "$OUT" "$STAGE1" "$STAGE2"
-mkdir -p "$OUT" "$STAGE1" "$STAGE2"
+# Stage inside $C/tmp/xp_appliance_build so all tools (cpio, zstd, strip, depmod, mksquashfs, ukify)
+# run inside Alpine at identical /tmp/xp_appliance_build/... paths in BOTH container and chroot modes!
+BUILD_REL="/tmp/xp_appliance_build"
+STAGE1_REL="$BUILD_REL/stage1_initrd"
+STAGE2_REL="$BUILD_REL/stage2_sqfs"
+OUT_REL="$BUILD_REL/out"
+
+STAGE1="$C$STAGE1_REL"
+STAGE2="$C$STAGE2_REL"
+IN_OUT="$C$OUT_REL"
+
+rm -rf "$OUT" "$C$BUILD_REL"
+mkdir -p "$OUT" "$STAGE1" "$STAGE2" "$IN_OUT"
 
 KVER=$(ls "$C/lib/modules" | head -n 1)
 echo "[*] Target Alpine LTS Kernel: $KVER"
@@ -114,7 +158,7 @@ copy_mod_tree() {
                 case "$src" in
                     *.ko.gz)
                         base_ko=$(basename "${rel%.gz}")
-                        gzip -dc "$src" > "$dst_dir/$base_ko"
+                        run_in_alpine gzip -dc "/$rel" > "$dst_dir/$base_ko"
                         ;;
                     *.ko.zst)
                         base_ko=$(basename "${rel%.zst}")
@@ -164,15 +208,7 @@ copy_mod_tree "$STAGE1" \
 
 cp -f "$C/lib/modules/$KVER/modules.order" "$STAGE1/lib/modules/$KVER/" 2>/dev/null || true
 cp -f "$C/lib/modules/$KVER/modules.builtin"* "$STAGE1/lib/modules/$KVER/" 2>/dev/null || true
-if command -v depmod >/dev/null 2>&1; then
-    depmod -b "$STAGE1" "$KVER"
-else
-    rm -rf "$C/tmp/s1_dep" && mkdir -p "$C/tmp/s1_dep"
-    cp -a "$STAGE1/lib" "$C/tmp/s1_dep/"
-    run_in_alpine depmod -b /tmp/s1_dep "$KVER"
-    cp -a "$C/tmp/s1_dep/lib/modules/$KVER"/modules.* "$STAGE1/lib/modules/$KVER/"
-    rm -rf "$C/tmp/s1_dep"
-fi
+run_in_alpine depmod -b "$STAGE1_REL" "$KVER"
 
 # Write Stage 1 /init
 cat > "$STAGE1/init" << 'EOF'
@@ -252,8 +288,8 @@ exec /sqfs/init_stage2.sh
 EOF
 chmod +x "$STAGE1/init"
 
-( cd "$STAGE1" && find . -print0 | cpio --null -o -H newc | zstd -19 -T0 > "$WORK/initrd_stage1.img" )
-ls -lh "$WORK/initrd_stage1.img"
+run_in_alpine sh -c "cd '$STAGE1_REL' && find . -print0 | cpio --null -o -H newc | zstd -19 -T0 > '$BUILD_REL/initrd_stage1.img'"
+ls -lh "$C$BUILD_REL/initrd_stage1.img"
 
 # ============================================================================
 # 3. Build Stage 2 SquashFS (xplinux.sqfs on FAT32 USB -> 0 MB tmpfs RAM!)
@@ -280,9 +316,7 @@ for b in $BINS; do
     done
 done
 
-find "$STAGE2" -type f \( -name "*.so*" -o -perm -111 \) | while read -r elf; do
-    strip --strip-unneeded "$elf" 2>/dev/null || true
-done
+run_in_alpine sh -c "find '$STAGE2_REL' -type f \\( -name '*.so*' -o -perm -111 \\) -exec strip --strip-unneeded {} + 2>/dev/null || true"
 
 cp -Lf "$C"/usr/share/qemu/*.bin "$STAGE2/usr/share/qemu/" 2>/dev/null || true
 cp -Lf "$C"/usr/share/qemu/*rtl8139*.rom "$C"/usr/share/qemu/*ne2k*.rom "$C"/usr/share/qemu/*e1000*.rom "$STAGE2/usr/share/qemu/" 2>/dev/null || true
@@ -336,15 +370,7 @@ copy_mod_tree "$STAGE2" \
 
 cp -f "$C/lib/modules/$KVER/modules.order" "$STAGE2/lib/modules/$KVER/" 2>/dev/null || true
 cp -f "$C/lib/modules/$KVER/modules.builtin"* "$STAGE2/lib/modules/$KVER/" 2>/dev/null || true
-if command -v depmod >/dev/null 2>&1; then
-    depmod -b "$STAGE2" "$KVER"
-else
-    rm -rf "$C/tmp/s2_dep" && mkdir -p "$C/tmp/s2_dep"
-    cp -a "$STAGE2/lib" "$C/tmp/s2_dep/"
-    run_in_alpine depmod -b /tmp/s2_dep "$KVER"
-    cp -a "$C/tmp/s2_dep/lib/modules/$KVER"/modules.* "$STAGE2/lib/modules/$KVER/"
-    rm -rf "$C/tmp/s2_dep"
-fi
+run_in_alpine depmod -b "$STAGE2_REL" "$KVER"
 
 # Copy & decompress Realtek RTL8723BS Wi-Fi firmware (dereferencing symlinks!)
 mkdir -p "$STAGE2/lib/firmware/rtlwifi"
@@ -355,7 +381,7 @@ for fw in "$C"/lib/firmware/rtlwifi/rtl8723*; do
     case "$bn" in
         *.zst)
             raw="${bn%.zst}"
-            zstd -d -f "$STAGE2/lib/firmware/rtlwifi/$bn" -o "$STAGE2/lib/firmware/rtlwifi/$raw"
+            run_in_alpine zstd -d -f "$STAGE2_REL/lib/firmware/rtlwifi/$bn" -o "$STAGE2_REL/lib/firmware/rtlwifi/$raw"
             ;;
     esac
 done
@@ -853,21 +879,22 @@ poweroff -f
 EOF
 chmod +x "$STAGE2/init_stage2.sh"
 
-mksquashfs "$STAGE2" "$OUT/xplinux.sqfs" -comp xz -Xbcj x86 -b 1M -noappend -quiet
+run_in_alpine mksquashfs "$STAGE2_REL" "$OUT_REL/xplinux.sqfs" -comp xz -Xbcj x86 -b 1M -noappend -quiet
+cp -f "$IN_OUT/xplinux.sqfs" "$OUT/xplinux.sqfs"
 
 # ============================================================================
 # 4. Build Single-File Unified EFI-Stub Kernel Image (XPLINUX.EFI) via ukify
 # ============================================================================
 echo "[*] Building Unified EFI-Stub Kernel Image (XPLINUX.EFI)..."
-cp -f "$WORK/initrd_stage1.img" "$C/tmp/initrd_stage1.img"
 run_in_alpine ukify build \
     --linux=/boot/vmlinuz-lts \
-    --initrd=/tmp/initrd_stage1.img \
+    --initrd="$BUILD_REL/initrd_stage1.img" \
     --cmdline="console=tty0 quiet loglevel=3 vt.global_cursor_default=0" \
     --efi-arch=x64 \
     --stub=/usr/lib/systemd/boot/efi/linuxx64.efi.stub \
-    --output=/tmp/XPLINUX.EFI
-cp -f "$C/tmp/XPLINUX.EFI" "$OUT/XPLINUX.EFI"
+    --output="$OUT_REL/XPLINUX.EFI"
+cp -f "$IN_OUT/XPLINUX.EFI" "$OUT/XPLINUX.EFI"
+rm -rf "$C$BUILD_REL" "$C/tmp/viewer_build"
 
 echo "=== BUILD COMPLETE ==="
 ls -lh "$OUT/XPLINUX.EFI" "$OUT/xplinux.sqfs" "$OUT/xp_fb_viewer"

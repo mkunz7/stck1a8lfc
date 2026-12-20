@@ -109,12 +109,14 @@ compute-stick-vtx-xp/
 │   ├── pc_chipset.c                # i440FX/PIIX3/PIIX4, IDE DMA, 8259A, IOAPIC/LAPIC, PIT/RTC, i8042
 │   └── vga_render.c                # 4-plane VGA latch engine, text renderer, Bochs VBE & 4:3 GOP HUD
 ├── tests/
-│   └── test_chipset_host.c         # Native host test suite for PCI/EPT, IDE DMA, APIC, VGA, and PS/2
+│   ├── test_chipset_host.c         # Native host test suite for PCI/EPT, IDE DMA, APIC, VGA, and PS/2
+│   └── test_ovmf_nested_vtx.py     # Automated x86_64 Nested KVM + OVMF + QMP boot & 250 Hz USB mouse verifier
 └── tools/
     ├── bin2h.py                    # Embeds SeaBIOS (256 KB) & SeaVGABIOS (64 KB) into C headers
     ├── gen_font.py                 # Extracts 8x16 VGA font table from vgabios-stdvga.bin
-    ├── prepare_freedos_img.py      # Builds a quick 32 MB FreeDOS smoke-test disk image
-    └── preinstall_winxp_qemu.sh    # Pre-installs 32-bit Windows XP SP3 into a 2.5 GiB raw winxp.img
+    ├── prepare_freedos_img.py      # Auto-downloads FreeDOS 1.3 Lite & injects 16-bit C:\GFXTEST.COM
+    ├── preinstall_winxp_qemu.sh    # Pre-installs 32-bit Windows XP SP3 into a 2.5 GiB raw winxp.img
+    └── automate_winxp_setup_qmp.py # Drives Windows XP Phase-1 Text Setup (0xB8000) & GUI checks via QMP
 ```
 
 ---
@@ -146,9 +148,17 @@ This builds:
 
 ## Preparing `winxp.img` & Booting on Hardware
 
-1. **Pre-install 32-bit Windows XP SP3 into a FAT32-friendly `2.5 GiB` raw image:**
+1. **Pre-install 32-bit Windows XP SP3 into a FAT32-friendly `2.5 GiB` raw image (or build the instant 32 MB FreeDOS + `GFXTEST.COM` smoke-test image):**
    ```bash
+   # Interactive QEMU install (or add --qmp /tmp/qmp_xp.sock to automate Phase 1 with automate_winxp_setup_qmp.py):
    ./tools/preinstall_winxp_qemu.sh /path/to/en_windows_xp_professional_with_service_pack_3_x86.iso
+
+   # Optional: Auto-download FreeDOS 1.3 Lite & build a 32 MB Mode 12h + VBE 32-bpp smoke-test image:
+   python3 ./tools/prepare_freedos_img.py
+
+   # Optional (on an x86_64 Linux KVM host with nested=1): Run automated Nested VT-x + OVMF QMP verification:
+   python3 ./tests/test_ovmf_nested_vtx.py --auto-freedos --duration 25
+   python3 ./tests/test_ovmf_nested_vtx.py --disk usb_stage/winxp.img --ram 4608 --duration 35 --test-mouse
    ```
    Complete Windows XP Setup in the QEMU window; once you reach the desktop, shut down cleanly (`usb_stage/winxp.img` is ready).
 

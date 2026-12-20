@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""
+r"""
 prepare_freedos_img.py
 
 Builds usb_stage/freedos.img from FreeDOS 1.3 FD13LITE.img:
@@ -20,11 +20,19 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import urllib.request
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC_IMG = os.path.join(ROOT, "build", "FD13LITE.img")
+BUILD_DIR = os.path.join(ROOT, "build")
+SRC_IMG = os.path.join(BUILD_DIR, "FD13LITE.img")
 STAGE_DIR = os.path.join(ROOT, "usb_stage")
 DST_IMG = os.path.join(STAGE_DIR, "freedos.img")
+
+FREEDOS_URLS = [
+    "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/1.3/official/FD13-LiteUSB.zip",
+    "https://ftp.osuosl.org/pub/freedos/files/distributions/1.3/official/FD13-LiteUSB.zip",
+]
 
 GFXTEST_ASM = r"""
     .code16
@@ -200,7 +208,8 @@ def build_gfxtest_com() -> bytes:
         obj_p = os.path.join(td, "gfxtest.o")
         with open(asm_p, "w") as f:
             f.write(GFXTEST_ASM)
-        subprocess.check_call(["/usr/bin/clang", "-target", "i386-unknown-none", "-c", asm_p, "-o", obj_p])
+        clang_bin = os.environ.get("CLANG") or shutil.which("clang") or "/usr/bin/clang"
+        subprocess.check_call([clang_bin, "-target", "i386-unknown-none", "-c", asm_p, "-o", obj_p])
         # Extract .text section directly using llvm-objcopy / python Mach-O or ELF reader
         # Wait: i386-unknown-none produces an ELF32 relocatable object! Parse ELF32 .text cleanly in Python:
         elf = open(obj_p, "rb").read()
@@ -218,8 +227,39 @@ def build_gfxtest_com() -> bytes:
         raise RuntimeError(".text not found")
 
 
+def ensure_fd13lite_img():
+    if os.path.isfile(SRC_IMG):
+        return
+    os.makedirs(BUILD_DIR, exist_ok=True)
+    zip_path = os.path.join(BUILD_DIR, "FD13-LiteUSB.zip")
+    if not os.path.isfile(zip_path):
+        last_err = None
+        for url in FREEDOS_URLS:
+            try:
+                print(f"[*] Downloading FreeDOS 1.3 Lite ({url})...")
+                req = urllib.request.Request(url, headers={"User-Agent": "stck1a8lfc-builder/1.0"})
+                with urllib.request.urlopen(req, timeout=60) as resp, open(zip_path, "wb") as out_f:
+                    shutil.copyfileobj(resp, out_f)
+                last_err = None
+                break
+            except Exception as exc:
+                last_err = exc
+                if os.path.exists(zip_path):
+                    os.remove(zip_path)
+        if last_err is not None:
+            raise RuntimeError(f"Failed to download FD13-LiteUSB.zip: {last_err}")
+    print(f"[*] Extracting FD13LITE.img from {zip_path}...")
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        member = next((m for m in zf.namelist() if os.path.basename(m).upper() == "FD13LITE.IMG"), None)
+        if not member:
+            raise RuntimeError("FD13LITE.img not found inside FD13-LiteUSB.zip")
+        with zf.open(member) as src_f, open(SRC_IMG, "wb") as dst_f:
+            shutil.copyfileobj(src_f, dst_f)
+
+
 def main():
     os.makedirs(STAGE_DIR, exist_ok=True)
+    ensure_fd13lite_img()
     shutil.copyfile(SRC_IMG, DST_IMG)
     gfx_com = build_gfxtest_com()
     print(f"[+] Assembled GFXTEST.COM ({len(gfx_com)} bytes)")

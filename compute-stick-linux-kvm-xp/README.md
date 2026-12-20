@@ -140,8 +140,10 @@ compute-stick-linux-kvm-xp/
 ├── src/
 │   ├── boot_chooser.c              # Freestanding 64-bit UEFI Dual-Boot Selector (\EFI\BOOT\BOOTX64.EFI)
 │   └── xp_fb_viewer.c              # Static C /dev/fb0 + Unix RFB/QMP + evdev/mice console & scaler
-└── scripts/
-    └── build_appliance_remote.sh   # Self-bootstrapping Alpine x86_64 builder for XPLINUX.EFI & xplinux.sqfs
+├── scripts/
+│   └── build_appliance_remote.sh   # Self-bootstrapping Alpine x86_64 builder for XPLINUX.EFI & xplinux.sqfs
+└── tests/
+    └── test_dualboot_ovmf_kvm.py   # End-to-end 1 GB RAM OVMF + KVM verifier (Option [1] XpLinux + Option [2] XpVtx)
 ```
 
 ---
@@ -172,6 +174,14 @@ cd compute-stick-linux-kvm-xp
 ```bash
 cd compute-stick-linux-kvm-xp
 ./build_all.sh --efi-only
+```
+
+### Automated End-to-End 1 GB RAM OVMF + KVM Verification (Before Flashing USB)
+On any `x86_64` Linux KVM host (`sudo apt install qemu-system-x86 ovmf dosfstools mtools`), validate the entire dual-boot USB image (Option `[1]` `XpLinux` `80ms/20ms` ALSA probe + Dropbear SSH telemetry + `F11` shutdown, and Option `[2]` `XpVtx.efi` nested VT-x + XHCI HID + `\vtx_boot.log`):
+```bash
+python3 ./tests/test_dualboot_ovmf_kvm.py --auto-freedos
+# Or with your full Windows XP SP3 image:
+python3 ./tests/test_dualboot_ovmf_kvm.py --disk ../compute-stick-vtx-xp/usb_stage/winxp.img
 ```
 
 ---

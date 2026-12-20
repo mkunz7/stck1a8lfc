@@ -1,5 +1,9 @@
 # `XpVtx` — A 423 KB Bare-Metal 64-Bit UEFI Intel VT-x + EPT Hypervisor for 32-Bit Windows XP
 
+This is a highly experimental attempt at booting windows xp without linux, no csm, and no operating system, done by building our own efi hypervisor. It successfully launches windows xp. No working hardware acceleration, no networking, no audio. The fact it works at all is actually fairly impressive.
+
+Slop below >>
+
 `XpVtx` (`XpVtx.efi` / `BOOTX64.EFI`) is a **zero-dependency, freestanding bare-metal x86\_64 UEFI Type-1 micro-hypervisor** written from scratch in ~5,600 lines of C and x86\_64 assembly. It boots unmodified **32-bit Windows XP Professional SP3** directly on modern 64-bit-only UEFI hardware with **no Legacy BIOS / CSM**, **no host operating system**, and **no QEMU/KVM**.
 
 Built and hardware-verified on a 1st-Gen **Intel Compute Stick (`STCK1A8LFC`)** — an `Intel Atom Z3735F` (Bay Trail-T Silvermont, 1 GB DDR3L RAM, 8 GB eMMC) running pure 64-bit UEFI firmware with no CSM, no PS/2 controller, and no legacy 8259 PIC/8254 PIT wiring exposed to legacy operating systems.

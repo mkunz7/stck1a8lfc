@@ -5,6 +5,7 @@ Low-level UEFI firmware shims, 32-to-64-bit cross-architecture Windows kernel lo
 Out of the box, the `STCK1A8LFC` firmware locks out **both** modern 64-bit Windows and legacy 32-bit operating systems:
 * Its **`Windows 8.1/10 32-bit` BIOS mode** runs pure 32-bit IA32 Class-3 UEFI (`BOOTIA32.EFI`) with no CSM ([CloverBootloader #509](https://github.com/CloverHackyColor/CloverBootloader/issues/509)).
 * Its **`Ubuntu 14.04 64-bit` BIOS mode** runs 64-bit X64 UEFI (`BOOTX64.EFI`) with no CSM, no legacy `INT 10h`/`INT 13h`, and Linux-only PCI/ACPI strapping that breaks 64-bit Windows ACPI, PMIC, graphics, audio, and SDIO Wi-Fi.
+* Its **`8 MiB` `1.8V` onboard SPI flash is hardware write-locked** (`BCR` `BLE`/`SMM_BWP`, `FLOCKDN`, RSA-2048 capsule checks, and Intel `TXE`), requiring physical teardown and an external `1.8V` hardware SPI clip to re-flash—see **[`COREBOOT_AND_LOCKED_SPI_FLASH.md`](./COREBOOT_AND_LOCKED_SPI_FLASH.md)** for our deep dive on the SPI locks, `coreboot`'s native Bay Trail DRAM initialization breakthrough, and why we chose pure software UEFI/VT-x solutions instead.
 
 This repository contains four complete project suites solving modern 64-bit Windows, legacy 32-bit Windows XP (via both a 423 KB bare-metal UEFI VT-x hypervisor and a 19 MB EFI-stub Micro-Linux + KVM appliance), and ultra-low-RAM 64-bit Linux + KVM hosting on the `STCK1A8LFC`:
 

@@ -103,4 +103,6 @@ This automatically fetches pinned FreeType/HarfBuzz headers if missing (`quibble
      ```
    * Or from inside running Windows on the Compute Stick: run [`quibble_standalone_installer/install_quibble_standalone.cmd`](./quibble_standalone_installer/install_quibble_standalone.cmd) as Administrator.
 2. **Install 64-Bit Bay Trail-T WHQL Drivers (I2C, GPIO, MBI, AXP288 PMIC, TXE, Intel HD Graphics, HDMI Audio, RTL8723BS Wi-Fi & BT):**
-   * See [`drivers_x64/README.txt`](./drivers_x64/README.txt) for exact WHQL driver versions and Hardware IDs (`80860F41`, `INT33FC`, `INT33BD`, `INT33F4` `REV_0003`, `8086:0F31`, `SD\VID_024C&PID_B723`), then run [`drivers_x64/install_drivers.cmd`](./drivers_x64/install_drivers.cmd) as Administrator.
+   * The complete, pre-staged offline WHQL driver bundle is included directly in [`drivers_x64/`](./drivers_x64/).
+   * See **[`drivers_x64/SOURCING.md`](./drivers_x64/SOURCING.md)** for the full bus-dependency diagram, why Intel never shipped 64-bit `STCK1A8LFC` drivers, the `AXP288` PMIC `_HRV` (`0x02 -> 0x03`) discovery, and exact hash-pinned Microsoft Update Catalog `.cab` / Intel Download Center `.zip` URLs (re-verifiable anytime via [`drivers_x64/fetch_drivers_x64.py`](./drivers_x64/fetch_drivers_x64.py)).
+   * Copy `drivers_x64/` onto the stick and run [`drivers_x64/install_drivers.cmd`](./drivers_x64/install_drivers.cmd) as Administrator.

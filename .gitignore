@@ -42,8 +42,4 @@ compute-stick-uefi/quibble/mingw-sysroot/
 *.qcow2
 compute-stick-uefi/dumps/
 compute-stick-uefi/stick_dump_*.tar.gz
-compute-stick-uefi/drivers_x64/00_UEFI_Shim_Update/
-compute-stick-uefi/drivers_x64/01_Platform_SoC_Bus_PMIC/
-compute-stick-uefi/drivers_x64/02_TXE_Security/
-compute-stick-uefi/drivers_x64/03_Graphics_HDMI_Audio/
-compute-stick-uefi/drivers_x64/04_WiFi_Bluetooth_RTL8723BS/
+!compute-stick-uefi/drivers_x64/**

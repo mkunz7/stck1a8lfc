@@ -49,7 +49,11 @@ if [ "$CONFIRM" != "YES" ]; then
     exit 1
 fi
 
-echo "[*] Unmounting $TARGET..."
+echo "[*] Clearing any stale GPT/backup-GPT headers on $TARGET..."
+diskutil unmountDisk force "$TARGET" >/dev/null 2>&1 || true
+diskutil eraseDisk FAT32 BLANK MBRFormat "$TARGET"
+
+echo "[*] Unmounting $TARGET for raw image write..."
 diskutil unmountDisk force "$TARGET"
 
 echo "[*] Writing $IMG -> $RAW_DEV (enter your macOS password if prompted by sudo)..."

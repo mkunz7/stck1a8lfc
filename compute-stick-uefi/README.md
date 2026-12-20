@@ -96,7 +96,15 @@ This automatically fetches pinned FreeType/HarfBuzz headers if missing (`quibble
 
 ## Deploying to a 64-Bit Windows 10 / 11 USB SSD & Installing Bay Trail Drivers
 
-1. **Install Dual-Mode Bootloader onto your Windows-To-Go / ESP Partition:**
+0. **Build a Bootable 64-Bit Windows-To-Go USB Image (`Tiny10 x64` / `Windows 11 x64`):**
+   * **Automated on macOS or Linux (zero Windows PC or host root needed):**
+     ```bash
+     ./build_windows_to_go_img.sh --iso ~/Downloads/"tiny10 23h1 x64.iso" --bootloader dual
+     sudo bash ./flash_tiny10_usb.sh /dev/diskN build/wtg/tiny10_wtg.raw
+     ```
+   * See **[`WINDOWS_TO_GO_GUIDE.md`](./WINDOWS_TO_GO_GUIDE.md)** for full automated (`--bootloader dual|quibble|shim`) and Windows PC (`Rufus` / `diskpart` + `dism /Compact`) walkthroughs, plus why MBR (`0x0C` + `0x07`), stale backup-GPT wiping, `BootDriverFlags = 0x1c`, and an offline-configured `pagefile.sys` are critical on the `1 GB` stick.
+
+1. **Or Install Dual-Mode Bootloader onto an Existing Windows-To-Go / ESP Partition:**
    * From macOS (with ESP mounted at `/Volumes/EFI`):
      ```bash
      ./install_quibble_standalone_macos.sh /Volumes/EFI

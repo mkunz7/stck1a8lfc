@@ -1,5 +1,7 @@
 # `XpLinux` — 15 MB Unified EFI-Stub Micro-Linux + KVM Windows XP Appliance (`1 GB` RAM Compute Stick)
 
+This is essentially just a minimal Alpine Linux booted from an efi that boots right into Windows XP with qemu. >> Slop below
+
 `XpLinux` (`XPLINUX.EFI` + `xplinux.sqfs`) turns a **15 MB Unified EFI-Stub Linux kernel** into an invisible, fast-booting **hardware driver translation appliance** that runs **32-bit Windows XP Professional SP3** at native Intel VT-x/KVM hardware speed—with **working onboard Bay Trail Wi-Fi, working HDMI audio, `768 MB` of guest RAM on a `1 GB` stick, USB-tablet & PS/2 mouse hot-switching, SSH, and an instant `F10` hypervisor shell**.
 
 It also ships with a freestanding **6.5 KB UEFI Dual-Boot Selector (`BOOTX64.EFI`)** so it lives side-by-side on the exact same FAT32 USB drive as our from-scratch bare-metal UEFI hypervisor ([`../compute-stick-vtx-xp`](../compute-stick-vtx-xp/README.md)).

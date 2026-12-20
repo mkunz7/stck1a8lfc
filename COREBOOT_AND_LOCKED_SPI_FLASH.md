@@ -1,10 +1,10 @@
-# Locked SPI Flash, External `1.8V` Hardware Flashing, and Why We Didn't Just Flash `coreboot`
+# Locked SPI Flash, External `1.8V` Hardware Flashing, and Why We Didn't Flash `coreboot` or TianoCore `Vlv2TbltDevicePkg`
 
 A natural first question when looking at everything in this repository—`BayTrailWin64Shim`, `EfiThunk32to64.efi`, Thunk-Less `32 -> 64` `Quibble`, and our bare-metal `XpVtx.efi` VT-x hypervisor—is:
 
-> *"Why not just re-flash the Intel Compute Stick's BIOS with custom unlocked UEFI firmware or `coreboot` + `SeaBIOS`?"*
+> *"Why not just re-flash the Intel Compute Stick's BIOS with TianoCore EDK II's open-source Bay Trail UEFI (`Vlv2TbltDevicePkg`) or `coreboot` + `SeaBIOS`?"*
 
-Here is the hardware breakdown of how the `STCK1A8LFC` locks down its onboard SPI flash, why bypassing that lock requires cracking open the stick and attaching an external `1.8V` hardware programmer, how recent breakthroughs in **`coreboot`** solved Bay Trail's notorious DRAM initialization blob problem, and why our pure boot-time UEFI/VT-x architectures ended up achieving **more** than a BIOS re-flash with zero brick risk.
+Here is the hardware breakdown of how the `STCK1A8LFC` locks down its onboard SPI flash, why bypassing that lock requires cracking open the stick and attaching an external `1.8V` hardware programmer, how both **TianoCore EDK II (`Vlv2TbltDevicePkg`)** and **`coreboot` (with native Bay Trail DRAM init)** fit into the picture, and why our pure boot-time UEFI/VT-x architectures ended up achieving **more** than a BIOS re-flash with zero brick risk.
 
 ---
 
@@ -53,7 +53,24 @@ This makes a future open-source `coreboot` (+ `edk2` `UEFIPayloadPkg` or `SeaBIO
 
 ---
 
-## 4. Why We Didn't Go Down the `coreboot` / Hardware Flash Path
+## 4. TianoCore EDK II's Open-Source Bay Trail Firmware (`Vlv2TbltDevicePkg`)
+
+Alongside `coreboot`, Intel and TianoCore actually maintain official open-source EDK II UEFI firmware for Bay Trail (*ValleyView2*) in the **`Vlv2TbltDevicePkg`** (and `Silicon/Intel/Vlv2DeviceRefCodePkg`) directories of the **[TianoCore `edk2-platforms` repository](https://github.com/tianocore/edk2-platforms)**!
+
+### Why `Vlv2TbltDevicePkg` Was Huge for Our Project (Even Without Flashing It)
+Even though we never overwrote the stick's SPI flash, reading `Vlv2TbltDevicePkg` acted as an open-source **Rosetta Stone** for how Intel's stock `FCBYT10H` AMI Aptio V BIOS behaves under the hood:
+* It revealed how Intel's Bay Trail reference firmware keeps LPSS (`I2C`, `HS-UART`, `DMA`) and SCC (`eMMC`, `SDIO`) controllers in **PCI mode** during UEFI DXE boot, then conditionally flips their **IOSF-Sideband `PCICFGCTR`** registers (`PciCfgDis | AcpiIntEn`) into **Windows `HW_REDUCED_ACPI` mode** at `ReadyToBoot` (`ConfigureLpssAtBoot()` / `ConfigureSccAtBoot()`) based on the `Global NVS` (`GNVS` / `OSYS`) OS selection variable!
+* That exact insight directly drove the design of [`BayTrailWin64Shim`](./compute-stick-uefi/src/BayTrailWin64Shim.c) and our [`Quibble` Bay Trail ACPI patcher](./compute-stick-uefi/quibble/README_BAYTRAIL_MODS.md).
+
+### Why You Can't Just Compile `Vlv2TbltDevicePkg` and Flash It onto the `STCK1A8LFC`
+1. **Targets `Bay Trail-I` (`Atom E3800` / MinnowBoard MAX), Not `Bay Trail-T` (`Atom Z3735F`):**
+   `Vlv2TbltDevicePkg` is built specifically for the embedded **Atom E3800 (`Bay Trail-I`) MinnowBoard MAX / Turbot** (discrete board voltage regulators, SATA, PCIe Ethernet, different LPSS/GPIO pinmuxes). By contrast, the Compute Stick uses the tablet-class **`Bay Trail-T` (`Z3735F`)** package, which relies on the external **X-Powers `AXP288` PMIC (`INT33F4`) over `I2C5`**, `1 GB` single-channel soldered memory-down DDR3L, eMMC-only internal storage, and `RTL8723BS` SDIO Wi-Fi + UART Bluetooth.
+2. **Still Depends on `edk2-non-osi` Binary Blobs (`Vlv2SocBinPkg`) & External `1.8V` SPI Flashing:**
+   Building a bootable `Vlv2TbltDevicePkg` ROM still pulls proprietary Intel `Bay Trail-I` MRC/SEC/TXE/GOP binary modules from `edk2-non-osi` (`Silicon/Intel/Vlv2SocBinPkg`), still lacks a 16-bit Legacy CSM (`INT 10h` / `INT 13h`) for Windows XP, and would still require tearing open the stick for external `1.8V` hardware SPI programming.
+
+---
+
+## 5. Why We Didn't Go Down the Hardware SPI Flash (`coreboot` / `Vlv2TbltDevicePkg`) Path
 
 Despite how cool native Bay Trail DRAM init in `coreboot` is, we deliberately chose **zero-flash, pure software UEFI/VT-x engineering** for four reasons:
 

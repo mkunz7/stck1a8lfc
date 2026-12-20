@@ -35,7 +35,7 @@ flowchart LR
 ### 1. Dual-Architecture 32-bit & 64-bit UEFI Boot
 The `STCK1A8LFC` BIOS (`FCBYT10H.86A`) contains two mutually exclusive UEFI firmware modes:
 - **`Windows 8.1 / 10 32-bit` mode:** Runs pure 32-bit IA32 UEFI firmware that only searches `\EFI\BOOT\BOOTIA32.EFI`.
-- **`Ubuntu 14.04 LTS 64-bit` mode:** Runs 64-bit X64 UEFI firmware whose factory NVRAM entry looks for `\EFI\ubuntu\shimx64.efi` (or removable fallback `\EFI\BOOT\BOOTX64.EFI`).
+- **`Ubuntu 14.04 LTS 64-bit` mode:** Which chainloads `\EFI\BOOT\BOOTX64.EFI` but does not support windows x64.
 
 During build, `provision_slim.sh` extracts Alpine's `x86` (`i386-efi`) GRUB modules alongside `x86_64-efi` and generates standalone EFI binaries at **all three paths** (`\EFI\BOOT\BOOTIA32.EFI`, `\EFI\BOOT\BOOTX64.EFI`, and `\EFI\ubuntu\shimx64.efi` + `grubx64.efi`). In 32-bit BIOS mode, 32-bit GRUB loads the 64-bit Linux kernel directly via `CONFIG_EFI_MIXED=y`, transitioning the Atom `Z3735F` into 64-bit long mode while thunking 32-bit EFI runtime calls safely.
 

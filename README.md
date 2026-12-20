@@ -9,6 +9,7 @@ Out of the box, the `STCK1A8LFC` firmware locks out **both** modern 64-bit Windo
 
 This repository contains four complete project suites solving modern 64-bit Windows, legacy 32-bit Windows XP (via both a 423 KB bare-metal UEFI VT-x hypervisor and a 19 MB EFI-stub Micro-Linux + KVM appliance), and ultra-low-RAM 64-bit Linux + KVM hosting on the `STCK1A8LFC`:
 
+shoutout to https://www.youtube.com/watch?v=nUm3HTjwedM
 ---
 
 ## Projects in This Repository

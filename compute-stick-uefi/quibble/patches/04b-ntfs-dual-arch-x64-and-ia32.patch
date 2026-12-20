@@ -1,0 +1,89 @@
+# ntfs-efi Submodule Patch (Both 64-Bit X64 & 32-Bit IA32 Builds): EFIAPI + freestanding 32-bit 64-bit division
+# Base repository : https://github.com/maharmstone/ntfs @ 57c61b6
+# Apply command   : git -C ntfs apply ../patches/04b-ntfs-dual-arch-x64-and-ia32.patch
+
+diff --git a/src/misc.cpp b/src/misc.cpp
+index 82a2fba..3d8c476 100644
+--- a/src/misc.cpp
++++ b/src/misc.cpp
+@@ -19,6 +19,58 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ 
++namespace std {
++inline namespace __1 {
++[[noreturn]] void __libcpp_verbose_abort(const char*, ...) noexcept {
++    while (true) { __asm__ __volatile__("pause"); }
++}
++}
++}
++
++#ifdef __i386__
++static uint64_t ntfs_u64_divmod(uint64_t n, uint64_t d, uint64_t* rem) {
++    if (d == 0) {
++        if (rem) *rem = 0;
++        return 0;
++    }
++    uint64_t q = 0, r = 0;
++    for (int i = 63; i >= 0; i--) {
++        r = (r << 1) | ((n >> i) & 1ULL);
++        if (r >= d) {
++            r -= d;
++            q |= (1ULL << i);
++        }
++    }
++    if (rem) *rem = r;
++    return q;
++}
++
++extern "C" uint64_t __udivdi3(uint64_t a, uint64_t b) {
++    return ntfs_u64_divmod(a, b, nullptr);
++}
++
++extern "C" uint64_t __umoddi3(uint64_t a, uint64_t b) {
++    uint64_t r = 0;
++    ntfs_u64_divmod(a, b, &r);
++    return r;
++}
++
++extern "C" int64_t __divdi3(int64_t a, int64_t b) {
++    uint64_t ua = (a < 0) ? (0ULL - (uint64_t)a) : (uint64_t)a;
++    uint64_t ub = (b < 0) ? (0ULL - (uint64_t)b) : (uint64_t)b;
++    uint64_t uq = ntfs_u64_divmod(ua, ub, nullptr);
++    return ((a ^ b) < 0) ? (int64_t)(0ULL - uq) : (int64_t)uq;
++}
++
++extern "C" int64_t __moddi3(int64_t a, int64_t b) {
++    uint64_t ua = (a < 0) ? (0ULL - (uint64_t)a) : (uint64_t)a;
++    uint64_t ub = (b < 0) ? (0ULL - (uint64_t)b) : (uint64_t)b;
++    uint64_t ur = 0;
++    ntfs_u64_divmod(ua, ub, &ur);
++    return (a < 0) ? (int64_t)(0ULL - ur) : (int64_t)ur;
++}
++#endif
++
+ extern "C"
+ void* memset(void* s, int c, size_t n) {
+     void* orig_s = s;
+diff --git a/src/ntfs.cpp b/src/ntfs.cpp
+index 610ca3c..436f923 100644
+--- a/src/ntfs.cpp
++++ b/src/ntfs.cpp
+@@ -115,7 +115,7 @@ void do_print_error(const char* func, EFI_STATUS Status) {
+     do_print(s);
+ }
+ 
+-static EFI_STATUS drv_supported(EFI_DRIVER_BINDING_PROTOCOL* This, EFI_HANDLE ControllerHandle,
++static EFI_STATUS EFIAPI drv_supported(EFI_DRIVER_BINDING_PROTOCOL* This, EFI_HANDLE ControllerHandle,
+                                 EFI_DEVICE_PATH_PROTOCOL* RemainingDevicePath) {
+     EFI_STATUS Status;
+     EFI_DISK_IO_PROTOCOL* disk_io;
+@@ -2191,7 +2191,7 @@ static EFI_STATUS EFIAPI get_arc_name(EFI_QUIBBLE_PROTOCOL* This, char* ArcName,
+     return EFI_UNSUPPORTED;
+ }
+ 
+-static EFI_STATUS get_driver_name(EFI_QUIBBLE_PROTOCOL* This, CHAR16* DriverName, UINTN* DriverNameLen) {
++static EFI_STATUS EFIAPI get_driver_name(EFI_QUIBBLE_PROTOCOL* This, CHAR16* DriverName, UINTN* DriverNameLen) {
+     static const char16_t name[] = u"ntfs";
+ 
+     UNUSED(This);

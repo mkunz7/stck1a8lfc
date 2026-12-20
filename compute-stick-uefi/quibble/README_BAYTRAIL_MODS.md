@@ -28,3 +28,9 @@ python3 ./build_macos.py
 Outputs:
 - `quibble/build/quibble.efi` & `quibble/build/drivers/ntfs.efi` (64-bit `PE32+`)
 - `quibble/build_ia32/quibble_ia32.efi` & `quibble/build_ia32/drivers/ntfs.efi` (32-bit `PE32` -> 64-bit Windows)
+
+## Source Diffs Against Upstream Quibble Across All Three Builds
+
+For a complete file-by-file diff breakdown and `git apply`-verified unified patches against upstream `maharmstone/quibble` (`7402412`) and `maharmstone/ntfs` (`57c61b6`) for each individual build configuration (**Chainloaded X64**, **Standalone X64 `BOOTX64.EFI`**, and **Thunk-Less `IA32 -> Win64` `BOOTIA32.EFI`**), see:
+- **[`../QUIBBLE_DIFFS.md`](../QUIBBLE_DIFFS.md)** — Architectural & inline diff guide
+- **[`./patches/`](./patches/)** — Incremental (`01` / `02` / `03` / `04a` / `04b`) and single-shot (`full-standalone-x64.patch`, `full-dual-mode-x64-and-ia32-to-win64.patch`) git patches

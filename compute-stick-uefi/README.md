@@ -65,7 +65,7 @@ Upgrades Mark Harmstone's open-source C++20 Windows kernel loader ([Quibble](htt
 * **In `Ubuntu 64-Bit` X64 BIOS Mode (`BOOTX64.EFI` / `quibble.efi`):** Performs the Bay Trail Linux-to-Windows ACPI swap + `_HRV=0x03` fix directly inside `patch_baytrail_acpi_early()` (`quibble/src/hw.cpp`) before booting `ntoskrnl.exe`.
 * Includes USB 3.0 Windows-To-Go boot driver promotion (`USBXHCI`, `UCX01000`, `USBHUB3`, `USBSTOR`, `UASPSTOR`) and 1 GB RAM FreeType pool optimizations.
 
-See [`quibble/README_BAYTRAIL_MODS.md`](./quibble/README_BAYTRAIL_MODS.md) for full details.
+See [`quibble/README_BAYTRAIL_MODS.md`](./quibble/README_BAYTRAIL_MODS.md) for full details, and see **[`QUIBBLE_DIFFS.md`](./QUIBBLE_DIFFS.md)** (plus `git apply`-ready patch sets in **[`quibble/patches/`](./quibble/patches/)**) for the exact source diffs against upstream `maharmstone/quibble` (`7402412`) and `maharmstone/ntfs` (`57c61b6`) broken down across all three Quibble builds (Chainloaded X64, Standalone X64 `BOOTX64.EFI`, and Thunk-Less `IA32 -> Win64` `BOOTIA32.EFI`).
 
 ---
 

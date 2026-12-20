@@ -1,0 +1,865 @@
+# Build 1: Chainloaded 64-Bit X64 Quibble (behind BayTrailWin64Shim or EfiThunk32to64)
+# Base repository : https://github.com/maharmstone/quibble
+# Base commit     : 7402412 (enum_keys: handle CM_KEY_INDEX entries)
+# Apply command   : git apply patches/01-chainloaded-x64-wtg-1gb-pmic.patch
+#
+# Summary of changes:
+#   - Native USB / Windows-To-Go removable block device enumeration (src/hw.cpp, src/quibble.h)
+#   - Dynamic SystemPath=auto\Windows discovery + zero-config menu fallback (src/boot.cpp, src/menu.cpp)
+#   - Automatic USB 3.0 boot driver promotion (BootDriverFlags |= 0x14: USBXHCI/UCX01000/USBHUB3/USBSTOR/UASPSTOR)
+#   - Bay Trail INT33F4 AXP288 PMIC _HRV (0x02 -> 0x03) DSDT patching for signed 64-bit WHQL PMIC.sys
+#   - 1 GB RAM FreeType pool reduction (16 MB -> 4 MB), Tiny10 font fallbacks, optional HardwareConfig\LastId
+#   - Physical GOP framebuffer preservation (block1->internal.unk5), ISO C memcpy/memmove return fixes, Clang UEFI stubs
+
+diff --git a/src/boot.cpp b/src/boot.cpp
+index 64492e1..bee37a8 100644
+--- a/src/boot.cpp
++++ b/src/boot.cpp
+@@ -1376,6 +1376,9 @@ static EFI_STATUS load_nls(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE system32, EFI_
+     return EFI_SUCCESS;
+ }
+ 
++static bool boot_from_usb = false;
++static uint32_t active_boot_driver_flags = 0;
++
+ static EFI_STATUS load_drivers(EFI_BOOT_SERVICES* bs, EFI_REGISTRY_HIVE* hive, HKEY ccs, LIST_ENTRY* images, LIST_ENTRY* boot_drivers,
+                                LIST_ENTRY* mappings, void** va, LIST_ENTRY* core_drivers, int32_t hwconfig, const wchar_t* fs_driver) {
+     EFI_STATUS Status;
+@@ -1433,15 +1436,26 @@ static EFI_STATUS load_drivers(EFI_BOOT_SERVICES* bs, EFI_REGISTRY_HIVE* hive, H
+ 
+         is_fs_driver = !wcsicmp(name, fs_driver);
+ 
++        bool usb_boot_promoted = false;
++        if (active_boot_driver_flags != 0) {
++            uint32_t svc_boot_flags = 0;
++            uint32_t bf_len = sizeof(svc_boot_flags);
++            uint32_t bf_type = 0;
++            if (!EFI_ERROR(hive->QueryValue(hive, key, L"BootFlags", &svc_boot_flags, &bf_len, &bf_type)) &&
++                bf_type == REG_DWORD && (svc_boot_flags & active_boot_driver_flags) != 0) {
++                usb_boot_promoted = true;
++            }
++        }
++
+         length = sizeof(start);
+ 
+         Status = hive->QueryValue(hive, key, L"Start", &start, &length, &reg_type);
+-        if (EFI_ERROR(Status) || reg_type != REG_DWORD || (start != SERVICE_BOOT_START && !is_fs_driver)) {
++        if (EFI_ERROR(Status) || reg_type != REG_DWORD || (start != SERVICE_BOOT_START && !is_fs_driver && !usb_boot_promoted)) {
+             i++;
+             continue;
+         }
+ 
+-        if (hwconfig != -1 && !is_fs_driver) {
++        if (hwconfig != -1 && !is_fs_driver && !usb_boot_promoted) {
+             HKEY sokey;
+ 
+             Status = hive->FindKey(hive, key, L"StartOverride", &sokey);
+@@ -1963,37 +1977,32 @@ static EFI_STATUS load_registry(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE system32,
+     }
+ 
+     if (version >= _WIN32_WINNT_WIN8) {
+-        Status = hive->FindKey(hive, rootkey, L"HardwareConfig", &key);
+-        if (EFI_ERROR(Status)) {
+-            print_error("hive->FindKey", Status);
+-            goto end;
++        // HardwareConfig\LastId is absent on fresh/sysprepped/first-boot Windows 10/11 images;
++        // treat it as optional and leave hwconfig = -1 when not yet populated.
++        if (!EFI_ERROR(hive->FindKey(hive, rootkey, L"HardwareConfig", &key))) {
++            length = sizeof(hwconfig);
++            uint32_t last_id = 0;
++            if (!EFI_ERROR(hive->QueryValue(hive, key, L"LastId", &last_id, &length, &type)) && type == REG_DWORD) {
++                hwconfig = (int32_t)last_id;
++            }
+         }
++    }
+ 
+-        length = sizeof(hwconfig);
+-
+-        // FIXME - should be identifying based on BIOS version etc.?
+-        // FIXME - looks like we should be creating a random GUID if no BIOS match
+-
+-        Status = hive->QueryValue(hive, key, L"LastId", &hwconfig, &length, &type);
+-        if (EFI_ERROR(Status)) {
+-            print_error("hive->QueryValue", Status);
+-            goto end;
++    active_boot_driver_flags = 0;
++    {
++        HKEY ctrl_key;
++        if (!EFI_ERROR(hive->FindKey(hive, ccs, L"Control", &ctrl_key))) {
++            uint32_t bdf = 0, bdf_len = sizeof(bdf), bdf_type = 0;
++            if (!EFI_ERROR(hive->QueryValue(hive, ctrl_key, L"BootDriverFlags", &bdf, &bdf_len, &bdf_type)) &&
++                bdf_type == REG_DWORD) {
++                active_boot_driver_flags = bdf;
++            }
+         }
+-
+-        if (type != REG_DWORD) {
+-            char s[255], *p;
+-
+-            p = stpcpy(s, "HardwareConfig\\LastId value type was ");
+-            p = hex_to_str(p, type);
+-            p = stpcpy(p, ", expected DWORD.\n");
+-
+-            print_string(s);
+-
+-            Status = EFI_INVALID_PARAMETER;
+-            goto end;
++        if (boot_from_usb) {
++            // CM_SERVICE_USB_DISK_BOOT_LOAD (0x04) | CM_SERVICE_USB3_DISK_BOOT_LOAD (0x10)
++            active_boot_driver_flags |= 0x14;
++            print_string("USB / Windows-To-Go boot volume detected: promoting USB boot drivers (BootDriverFlags |= 0x14).\n");
+         }
+-
+-        // FIXME - also grab GUID, and put into loader block?
+     }
+ 
+     Status = load_drivers(bs, hive, ccs, images, drivers, mappings, va, version >= _WIN32_WINNT_WIN8 ? core_drivers : NULL,
+@@ -3170,6 +3179,7 @@ static EFI_STATUS init_bgcontext(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, vo
+ #ifdef __x86_64__
+     block1->internal.bits_per_pixel = 32;
+ #endif
++    block1->internal.unk5 = framebuffer; // physical GOP FrameBufferBase for BasicDisplay.sys (SystemBootGraphicsInformation)
+     block1->internal.framebuffer = *va;
+ 
+     framebuffer_va = *va;
+@@ -3283,20 +3293,20 @@ static EFI_STATUS load_fonts(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE windir) {
+ 
+     // FIXME - allow user to choose fonts?
+ 
+-    // Windows 10 uses Segoe Light for system, Segoe Mono Boot for console
+-
++    // Windows 10 uses Segoe Light for system, Segoe Mono Boot for console (Tiny10 strips arial.ttf/cour.ttf)
+     Status = read_file(bs, fonts, L"arial.ttf", &system_font, &system_font_size);
+-    if (EFI_ERROR(Status)) {
+-        print_error("read_file", Status);
+-        return Status;
+-    }
++    if (EFI_ERROR(Status))
++        Status = read_file(bs, fonts, L"segoe_slboot.ttf", &system_font, &system_font_size);
++    if (EFI_ERROR(Status))
++        Status = read_file(bs, fonts, L"segoeui.ttf", &system_font, &system_font_size);
+ 
+-    Status = read_file(bs, fonts, L"cour.ttf", &console_font, &console_font_size);
+-    if (EFI_ERROR(Status)) {
+-        print_error("read_file", Status);
+-        return Status;
+-    }
++    EFI_STATUS Status2 = read_file(bs, fonts, L"cour.ttf", &console_font, &console_font_size);
++    if (EFI_ERROR(Status2))
++        Status2 = read_file(bs, fonts, L"segmono_boot.ttf", &console_font, &console_font_size);
++    if (EFI_ERROR(Status2))
++        Status2 = read_file(bs, fonts, L"consola.ttf", &console_font, &console_font_size);
+ 
++    fonts->Close(fonts);
+     return EFI_SUCCESS;
+ }
+ 
+@@ -3848,6 +3858,8 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
+     std::visit([&](auto&& e) {
+         if constexpr (requires { e->LoaderPagesSpanned; })
+             loader_pages_spanned = &e->LoaderPagesSpanned;
++        if constexpr (requires { e->BootFlags; })
++            e->BootFlags = active_boot_driver_flags;
+     }, extension_block);
+ 
+     {
+@@ -4371,14 +4383,19 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
+ #ifndef _MSC_VER
+     print_string("Calling KiSystemStartup" ELLIPSIS "\n");
+ 
+-    __asm__ __volatile__ (
+-        "mov %0, %%rsp\n\t"
+-        "lea %1, %%rcx\n\t"
+-        "call *%2\n\t"
+-        :
+-        : "m" (tss->Rsp0), "m" (store->loader_block), "m" (KiSystemStartup)
+-        : "rcx"
+-    );
++    {
++        uintptr_t new_rsp = (uintptr_t)tss->Rsp0;
++        void* lpb_ptr = &store->loader_block;
++        uintptr_t entry_fn = (uintptr_t)KiSystemStartup;
++
++        __asm__ __volatile__ (
++            "mov %0, %%rsp\n\t"
++            "call *%2\n\t"
++            :
++            : "r" (new_rsp), "c" (lpb_ptr), "a" (entry_fn)
++            : "memory"
++        );
++    }
+ #else
+     call_startup(tss->Rsp0, &store->loader_block, KiSystemStartup);
+ #endif
+@@ -4800,6 +4817,10 @@ static EFI_STATUS load_efi_drivers(EFI_BOOT_SERVICES* bs, EFI_HANDLE image_handl
+ 
+         fn = (wchar_t*)((EFI_FILE_INFO*)buf)->FileName;
+ 
++        // skip hidden / macOS AppleDouble (._*.efi) entries on FAT32 volumes
++        if (fn[0] == '.')
++            continue;
++
+         len = wcslen(fn);
+ 
+         // skip if not .efi file
+@@ -4936,6 +4957,92 @@ static bool parse_arc_partition_name(const char* arc_name, unsigned int arc_name
+     return true;
+ }
+ 
++static bool volume_has_ntoskrnl(EFI_FILE_IO_INTERFACE* cand_fs, const char* win_rel_ascii) {
++    EFI_FILE_HANDLE root = NULL, windir = NULL, sys32 = NULL, krnl = NULL;
++    wchar_t win_rel_w[128];
++    unsigned int wlen = 0;
++
++    while (*win_rel_ascii == '\\')
++        win_rel_ascii++;
++
++    unsigned int alen = strlen(win_rel_ascii);
++    if (alen == 0 || alen >= 120)
++        return false;
++
++    if (EFI_ERROR(utf8_to_utf16(win_rel_w, sizeof(win_rel_w) - sizeof(wchar_t), &wlen, win_rel_ascii, alen)))
++        return false;
++    win_rel_w[wlen / sizeof(wchar_t)] = 0;
++
++    if (EFI_ERROR(cand_fs->OpenVolume(cand_fs, &root)) || !root)
++        return false;
++
++    bool found = false;
++    if (!EFI_ERROR(open_file(root, &windir, win_rel_w)) && windir) {
++        if (!EFI_ERROR(open_file(windir, &sys32, L"system32")) && sys32) {
++            if (!EFI_ERROR(open_file(sys32, &krnl, L"ntoskrnl.exe")) && krnl) {
++                found = true;
++                krnl->Close(krnl);
++            }
++            sys32->Close(sys32);
++        }
++        windir->Close(windir);
++    }
++    root->Close(root);
++    return found;
++}
++
++static EFI_STATUS auto_find_windows_volume(EFI_BOOT_SERVICES* bs, const char* win_rel_ascii,
++                                           block_device** out_bd, EFI_HANDLE* out_fs_handle,
++                                           EFI_FILE_IO_INTERFACE** out_fs) {
++    EFI_GUID guid = SIMPLE_FILE_SYSTEM_PROTOCOL;
++    LIST_ENTRY* le = block_devices.Flink;
++
++    while (le != &block_devices) {
++        block_device* bd2 = _CR(le, block_device, list_entry);
++        le = le->Flink;
++
++        if (bd2->part_num == 0 || !bd2->device_path)
++            continue;
++
++        EFI_DEVICE_PATH_PROTOCOL* dp_rem = bd2->device_path;
++        EFI_HANDLE cand_handle = NULL;
++        if (EFI_ERROR(bs->LocateDevicePath(&guid, &dp_rem, &cand_handle)) || !cand_handle)
++            continue;
++
++        EFI_FILE_IO_INTERFACE* cand_fs = NULL;
++        if (EFI_ERROR(bs->OpenProtocol(cand_handle, &guid, (void**)&cand_fs, image_handle, NULL,
++                                       EFI_OPEN_PROTOCOL_BY_HANDLE_PROTOCOL)) || !cand_fs)
++            continue;
++
++        if (volume_has_ntoskrnl(cand_fs, win_rel_ascii)) {
++            *out_bd = bd2;
++            *out_fs_handle = cand_handle;
++            *out_fs = cand_fs;
++            return EFI_SUCCESS;
++        }
++
++        bs->CloseProtocol(cand_handle, &guid, image_handle, NULL);
++    }
++
++    return EFI_NOT_FOUND;
++}
++
++static EFI_STATUS format_arc_partition_name(EFI_BOOT_SERVICES* bs, unsigned int disknum, unsigned int partnum, char** out_arc) {
++    char tmp[96], *p;
++    p = stpcpy(tmp, "multi(0)disk(0)rdisk(");
++    p = dec_to_str(p, disknum);
++    p = stpcpy(p, ")partition(");
++    p = dec_to_str(p, partnum);
++    p = stpcpy(p, ")");
++
++    size_t len = strlen(tmp);
++    EFI_STATUS Status = bs->AllocatePool(EfiLoaderData, len + 1, (void**)out_arc);
++    if (EFI_ERROR(Status))
++        return Status;
++    memcpy(*out_arc, tmp, len + 1);
++    return EFI_SUCCESS;
++}
++
+ static EFI_STATUS parse_arc_name(EFI_BOOT_SERVICES* bs, char* system_path, EFI_FILE_IO_INTERFACE** fs,
+                                  char** arc_name, char** path, EFI_HANDLE* fs_handle) {
+     EFI_STATUS Status;
+@@ -4943,9 +5050,11 @@ static EFI_STATUS parse_arc_name(EFI_BOOT_SERVICES* bs, char* system_path, EFI_F
+     char* s;
+     unsigned int vollen;
+     unsigned int disknum, partnum;
+-    block_device* bd;
++    block_device* bd = NULL;
+     LIST_ENTRY* le;
+ 
++    boot_from_usb = false;
++
+     s = system_path;
+     while (*s != '\\' && *s != 0) {
+         s++;
+@@ -4955,6 +5064,33 @@ static EFI_STATUS parse_arc_name(EFI_BOOT_SERVICES* bs, char* system_path, EFI_F
+ 
+     *path = s;
+ 
++    if (vollen == 4 && !strnicmp(system_path, "auto", 4)) {
++        Status = auto_find_windows_volume(bs, *path, &bd, fs_handle, fs);
++        if (EFI_ERROR(Status)) {
++            print_string("Could not auto-detect any NTFS/FAT Windows partition containing ntoskrnl.exe.\n");
++            return Status;
++        }
++
++        boot_from_usb = (bd->is_usb || bd->is_removable);
++        Status = format_arc_partition_name(bs, bd->disk_num, bd->part_num, arc_name);
++        if (EFI_ERROR(Status))
++            return Status;
++
++        {
++            char msg[255], *mp;
++            mp = stpcpy(msg, "Auto-detected Windows installation at ");
++            mp = stpcpy(msg, *arc_name);
++            mp = stpcpy(msg, *path);
++            mp = stpcpy(msg, boot_from_usb ? " (USB/Windows-To-Go)\n" : "\n");
++            print_string(msg);
++        }
++
++        if ((*path)[0] == '\\')
++            (*path)++;
++
++        return EFI_SUCCESS;
++    }
++
+     if (parse_arc_partition_name(system_path, vollen, &disknum, &partnum)) {
+         // find volume
+         bd = NULL;
+@@ -4971,33 +5107,33 @@ static EFI_STATUS parse_arc_name(EFI_BOOT_SERVICES* bs, char* system_path, EFI_F
+             le = le->Flink;
+         }
+ 
+-        if (!bd) {
+-            char s[255], *p;
++        EFI_DEVICE_PATH_PROTOCOL* dp_rem = bd ? bd->device_path : NULL;
++        if (!bd || EFI_ERROR(bs->LocateDevicePath(&guid, &dp_rem, fs_handle)) ||
++            EFI_ERROR(bs->OpenProtocol(*fs_handle, &guid, (void**)fs, image_handle, NULL,
++                                       EFI_OPEN_PROTOCOL_BY_HANDLE_PROTOCOL)) ||
++            !volume_has_ntoskrnl(*fs, *path)) {
++            if (bd && *fs_handle)
++                bs->CloseProtocol(*fs_handle, &guid, image_handle, NULL);
+ 
+-            p = stpcpy(s, "Could not find partition ");
+-            p = dec_to_str(p, partnum);
+-            p = stpcpy(p, " on disk ");
+-            p = dec_to_str(p, disknum);
+-            p = stpcpy(p, ".\n");
++            print_string("Configured rdisk/partition shifted or missing ntoskrnl.exe; scanning all volumes...\n");
++            Status = auto_find_windows_volume(bs, *path, &bd, fs_handle, fs);
++            if (EFI_ERROR(Status)) {
++                print_string("Could not find Windows partition on any disk.\n");
++                return Status;
++            }
+ 
+-            print_string(s);
++            boot_from_usb = (bd->is_usb || bd->is_removable);
++            Status = format_arc_partition_name(bs, bd->disk_num, bd->part_num, arc_name);
++            if (EFI_ERROR(Status))
++                return Status;
+ 
+-            return EFI_INVALID_PARAMETER;
+-        }
++            if ((*path)[0] == '\\')
++                (*path)++;
+ 
+-        Status = bs->LocateDevicePath(&guid, &bd->device_path, fs_handle);
+-        if (EFI_ERROR(Status)) {
+-            print_string("Could not open filesystem protocol for device path. Is filesystem driver installed?\n");
+-            print_error("LocateDevicePath", Status);
+-            return Status;
++            return EFI_SUCCESS;
+         }
+ 
+-        Status = bs->OpenProtocol(*fs_handle, &guid, (void**)fs, image_handle, NULL,
+-                                  EFI_OPEN_PROTOCOL_BY_HANDLE_PROTOCOL);
+-        if (EFI_ERROR(Status)) {
+-            print_error("OpenProtocol", Status);
+-            return Status;
+-        }
++        boot_from_usb = (bd->is_usb || bd->is_removable);
+     } else {
+         EFI_GUID quibble_guid = EFI_QUIBBLE_PROTOCOL_GUID;
+         EFI_HANDLE* handles = NULL;
+@@ -5199,9 +5335,9 @@ static void EFIAPI stack_changed(EFI_BOOT_SERVICES* bs, EFI_HANDLE image_handle)
+             return;
+         }
+ 
+-        arc_name[len] = 0;
+-
+         if (Status == EFI_SUCCESS) {
++            arc_name[len] = 0;
++
+             char s[255], *p;
+ 
+             p = stpcpy(s, "ARC name is ");
+diff --git a/src/hw.cpp b/src/hw.cpp
+index ccdfc76..f1cf1b6 100644
+--- a/src/hw.cpp
++++ b/src/hw.cpp
+@@ -124,6 +124,97 @@ static EFI_STATUS add_ccd(EFI_BOOT_SERVICES* bs, CONFIGURATION_COMPONENT_DATA* p
+     return EFI_SUCCESS;
+ }
+ 
++static void patch_baytrail_pmic_dsdt(uint8_t* dsdt) {
++    if (!dsdt || memcmp(dsdt, "DSDT", 4) != 0)
++        return;
++
++    uint32_t len = *(uint32_t*)(dsdt + 4);
++    if (len < 36 || len > 0x100000)
++        return;
++
++    static const char* const ids[3] = { "INT33F4", "INT33FD", "INT33F5" };
++    unsigned int patched = 0;
++
++    for (uint32_t i = 36; i + 7 < len; i++) {
++        bool hit = false;
++        for (unsigned int m = 0; m < 3; m++) {
++            if (!memcmp(dsdt + i, ids[m], 7)) {
++                hit = true;
++                break;
++            }
++        }
++        if (!hit)
++            continue;
++
++        uint32_t lim = (i + 64 < len) ? (i + 64) : len;
++        for (uint32_t j = i + 7; j + 7 <= lim; j++) {
++            // AML: Name (_HRV, 0x02) -> 08 5F 48 52 56 0A 02
++            if (dsdt[j + 0] == 0x08 && dsdt[j + 1] == '_'  &&
++                dsdt[j + 2] == 'H'  && dsdt[j + 3] == 'R'  &&
++                dsdt[j + 4] == 'V'  && dsdt[j + 5] == 0x0A &&
++                dsdt[j + 6] == 0x02) {
++                dsdt[j + 6] = 0x03;
++                dsdt[9] = (uint8_t)(dsdt[9] - 1);
++                patched++;
++                break;
++            }
++        }
++    }
++
++    if (patched > 0)
++        print_string("Bay Trail ACPI: patched PMIC _HRV 0x02 -> 0x03 for 64-bit WHQL PMIC.sys.\n");
++}
++
++static void patch_baytrail_acpi_tables(RSDP_DESCRIPTOR* rsdp) {
++    if (!rsdp)
++        return;
++
++    if (rsdp->revision >= 2 && rsdp->xsdt_physical_address != 0) {
++        uint8_t* xsdt = (uint8_t*)(uintptr_t)rsdp->xsdt_physical_address;
++        if (!memcmp(xsdt, "XSDT", 4)) {
++            uint32_t len = *(uint32_t*)(xsdt + 4);
++            if (len >= 36 && len <= 0x10000) {
++                uint32_t n = (len - 36) / 8;
++                for (uint32_t i = 0; i < n; i++) {
++                    uint64_t entry = *(uint64_t*)(xsdt + 36 + i * 8);
++                    if (!entry)
++                        continue;
++                    uint8_t* tbl = (uint8_t*)(uintptr_t)entry;
++                    if (!memcmp(tbl, "FACP", 4)) {
++                        uint32_t flen = *(uint32_t*)(tbl + 4);
++                        uint64_t dsdt_pa = 0;
++                        if (flen >= 148)
++                            dsdt_pa = *(uint64_t*)(tbl + 140);
++                        if (!dsdt_pa && flen >= 44)
++                            dsdt_pa = *(uint32_t*)(tbl + 40);
++                        if (dsdt_pa)
++                            patch_baytrail_pmic_dsdt((uint8_t*)(uintptr_t)dsdt_pa);
++                    }
++                }
++            }
++        }
++    } else if (rsdp->rsdt_physical_address != 0) {
++        uint8_t* rsdt = (uint8_t*)(uintptr_t)rsdp->rsdt_physical_address;
++        if (!memcmp(rsdt, "RSDT", 4)) {
++            uint32_t len = *(uint32_t*)(rsdt + 4);
++            if (len >= 36 && len <= 0x10000) {
++                uint32_t n = (len - 36) / 4;
++                for (uint32_t i = 0; i < n; i++) {
++                    uint32_t entry = *(uint32_t*)(rsdt + 36 + i * 4);
++                    if (!entry)
++                        continue;
++                    uint8_t* tbl = (uint8_t*)(uintptr_t)entry;
++                    if (!memcmp(tbl, "FACP", 4) && *(uint32_t*)(tbl + 4) >= 44) {
++                        uint32_t dsdt_pa = *(uint32_t*)(tbl + 40);
++                        if (dsdt_pa)
++                            patch_baytrail_pmic_dsdt((uint8_t*)(uintptr_t)dsdt_pa);
++                    }
++                }
++            }
++        }
++    }
++}
++
+ static EFI_STATUS add_acpi_config_data(EFI_BOOT_SERVICES* bs, CONFIGURATION_COMPONENT_DATA* parent, void** va,
+                                        LIST_ENTRY* mappings, uint16_t version) {
+     EFI_STATUS Status;
+@@ -155,6 +246,8 @@ static EFI_STATUS add_acpi_config_data(EFI_BOOT_SERVICES* bs, CONFIGURATION_COMP
+     if (!rsdp)
+         return EFI_SUCCESS;
+ 
++    patch_baytrail_acpi_tables(rsdp);
++
+     if (rsdp->revision == 0 || (rsdp->revision == 2 && version < _WIN32_WINNT_WINXP)) // ACPI 1.0
+         addr = rsdp->rsdt_physical_address;
+     else if (rsdp->revision == 2) // ACPI 2.0
+@@ -379,6 +472,36 @@ EFI_STATUS find_hardware(EFI_BOOT_SERVICES* bs, CONFIGURATION_COMPONENT_DATA*& c
+     return EFI_SUCCESS;
+ }
+ 
++static bool is_usb_device_path(EFI_DEVICE_PATH_PROTOCOL* device_path) {
++    EFI_DEVICE_PATH_PROTOCOL* dpbit = device_path;
++    while (dpbit && dpbit->Type != END_DEVICE_PATH_TYPE) {
++        uint16_t nlen = *(uint16_t*)dpbit->Length;
++        if (nlen < 4)
++            break;
++        // MESSAGING_DEVICE_PATH (0x03): MSG_USB_DP (0x05), MSG_USB_CLASS_DP (0x0f), MSG_USB_WWID_DP (0x10)
++        if (dpbit->Type == MESSAGING_DEVICE_PATH &&
++            (dpbit->SubType == MSG_USB_DP || dpbit->SubType == MSG_USB_CLASS_DP || dpbit->SubType == 0x10))
++            return true;
++        dpbit = (EFI_DEVICE_PATH_PROTOCOL*)((uint8_t*)dpbit + nlen);
++    }
++    return false;
++}
++
++static bool is_cdrom_device(EFI_BLOCK_IO* io, EFI_DEVICE_PATH_PROTOCOL* device_path) {
++    if (io && io->Media && io->Media->BlockSize == 2048)
++        return true;
++    EFI_DEVICE_PATH_PROTOCOL* dpbit = device_path;
++    while (dpbit && dpbit->Type != END_DEVICE_PATH_TYPE) {
++        uint16_t nlen = *(uint16_t*)dpbit->Length;
++        if (nlen < 4)
++            break;
++        if (dpbit->Type == MEDIA_DEVICE_PATH && dpbit->SubType == MEDIA_CDROM_DP)
++            return true;
++        dpbit = (EFI_DEVICE_PATH_PROTOCOL*)((uint8_t*)dpbit + nlen);
++    }
++    return false;
++}
++
+ static EFI_STATUS found_block_device(EFI_BOOT_SERVICES* bs, EFI_BLOCK_IO* io, unsigned int disk_num, unsigned int part_num,
+                                      EFI_DEVICE_PATH_PROTOCOL* device_path) {
+     EFI_STATUS Status;
+@@ -412,6 +535,8 @@ static EFI_STATUS found_block_device(EFI_BOOT_SERVICES* bs, EFI_BLOCK_IO* io, un
+     bd->disk_num = disk_num;
+     bd->part_num = part_num;
+     bd->device_path = device_path;
++    bd->is_usb = is_usb_device_path(device_path);
++    bd->is_removable = io->Media->RemovableMedia;
+ 
+     if (part_num == 0) {
+         // FIXME - if neither MBR nor GPT, what should the values of Signature and CheckSum be? Does it matter?
+@@ -819,10 +944,14 @@ EFI_STATUS look_for_block_devices(EFI_BOOT_SERVICES* bs) {
+                 continue;
+             }
+ 
+-            // FIXME - better way of ignoring CD drives? Does Windows give USB keys etc. an ARC name?
++            // Enumerate both fixed disks AND removable USB drives (Windows-To-Go), skipping only optical/CD-ROM media.
++            if (is_cdrom_device(io, device_path)) {
++                bs->CloseProtocol(handles[i], &guid, image_handle, NULL);
++                continue;
++            }
+ 
+             if (time == 0) {
+-                if (!io->Media->LogicalPartition && !io->Media->RemovableMedia) { // non-removable disk
++                if (!io->Media->LogicalPartition) { // whole disk (fixed or USB)
+                     disk_num = next_disk_num;
+                     part_num = 0;
+ 
+@@ -833,7 +962,7 @@ EFI_STATUS look_for_block_devices(EFI_BOOT_SERVICES* bs) {
+                     continue;
+                 }
+             } else {
+-                if (io->Media->LogicalPartition && !io->Media->RemovableMedia) { // partition on non-removable disk
++                if (io->Media->LogicalPartition) { // partition on fixed or USB disk
+                     LIST_ENTRY* le = block_devices.Flink;
+                     bool found = false;
+ 
+diff --git a/src/menu.cpp b/src/menu.cpp
+index 7a37dfc..ecf9839 100644
+--- a/src/menu.cpp
++++ b/src/menu.cpp
+@@ -753,14 +753,34 @@ EFI_STATUS show_menu(EFI_SYSTEM_TABLE* systable, boot_option** ret) {
+     // FIXME - BCD support
+ 
+     Status = load_ini_file(&timer);
+-    if (EFI_ERROR(Status)) {
+-        print_error("load_ini_file", Status);
+-        return Status;
+-    }
++    if (EFI_ERROR(Status) || num_options == 0) {
++        // Auto-synthesize a default boot entry when freeldr.ini is absent or empty
++        static const char auto_title[] = "Windows 10 / 11 x64 (Quibble Auto-Detect)";
++        static const wchar_t auto_titlew[] = L"Windows 10 / 11 x64 (Quibble Auto-Detect)";
++        static const char auto_syspath[] = "auto\\Windows";
++        static const char auto_opts[] = "";
++
++        Status = systable->BootServices->AllocatePool(EfiLoaderData, sizeof(boot_option), (void**)&options);
++        if (EFI_ERROR(Status)) {
++            print_error("AllocatePool", Status);
++            return Status;
++        }
++        memset(options, 0, sizeof(boot_option));
++        num_options = 1;
++        selected_option = 0;
++        timer = 2;
+ 
+-    if (num_options == 0) {
+-        print_string("No options found in INI file.\n");
+-        return EFI_ABORTED;
++        if (gop_console) {
++            systable->BootServices->AllocatePool(EfiLoaderData, sizeof(auto_title), (void**)&options[0].name);
++            memcpy(options[0].name, auto_title, sizeof(auto_title));
++        } else {
++            systable->BootServices->AllocatePool(EfiLoaderData, sizeof(auto_titlew), (void**)&options[0].namew);
++            memcpy(options[0].namew, auto_titlew, sizeof(auto_titlew));
++        }
++        systable->BootServices->AllocatePool(EfiLoaderData, sizeof(auto_syspath), (void**)&options[0].system_path);
++        memcpy(options[0].system_path, auto_syspath, sizeof(auto_syspath));
++        systable->BootServices->AllocatePool(EfiLoaderData, sizeof(auto_opts), (void**)&options[0].options);
++        memcpy(options[0].options, auto_opts, sizeof(auto_opts));
+     }
+ 
+     if (timer > 0) {
+diff --git a/src/misc.cpp b/src/misc.cpp
+index 64489a1..d6ca8ea 100644
+--- a/src/misc.cpp
++++ b/src/misc.cpp
+@@ -19,13 +19,14 @@
+ #include <stdbool.h>
+ 
+ extern "C"
+-void wcsncpy(wchar_t* dest, const wchar_t* src, size_t n) {
++wchar_t* wcsncpy(wchar_t* dest, const wchar_t* src, size_t n) {
++    wchar_t* orig_dest = dest;
+     size_t i = 0;
+ 
+     while (src[i] != 0) {
+         if (i >= n) {
+             dest[n] = 0;
+-            return;
++            return orig_dest;
+         }
+ 
+         dest[i] = src[i];
+@@ -33,19 +34,22 @@ void wcsncpy(wchar_t* dest, const wchar_t* src, size_t n) {
+     }
+ 
+     dest[i] = 0;
++    return orig_dest;
+ }
+ 
+ extern "C"
+-void wcsncat(wchar_t* dest, const wchar_t* src, size_t n) {
++wchar_t* wcsncat(wchar_t* dest, const wchar_t* src, size_t n) {
++    wchar_t* orig_dest = dest;
+     while (*dest != 0) {
+         if (n == 0)
+-            return;
++            return orig_dest;
+ 
+         dest++;
+         n--;
+     }
+ 
+     wcsncpy(dest, src, n);
++    return orig_dest;
+ }
+ 
+ extern "C"
+@@ -218,7 +222,8 @@ int memcmp(const void* s1, const void* s2, size_t n) {
+ }
+ 
+ extern "C"
+-void memcpy(void* dest, const void* src, size_t n) {
++void* memcpy(void* dest, const void* src, size_t n) {
++    void* orig_dest = dest;
+ #if __INTPTR_WIDTH__ == 64
+     while (n >= sizeof(uint64_t)) {
+         *(uint64_t*)dest = *(uint64_t*)src;
+@@ -256,6 +261,8 @@ void memcpy(void* dest, const void* src, size_t n) {
+ 
+         n -= sizeof(uint8_t);
+     }
++
++    return orig_dest;
+ }
+ 
+ extern "C"
+@@ -830,15 +837,26 @@ int strncmp(const char* s1, const char* s2, size_t n) {
+ }
+ 
+ extern "C"
+-void memmove(void* dest, const void* src, size_t n) {
+-    while (n > 0) {
+-        *(uint8_t*)dest = *(uint8_t*)src;
+-
+-        dest = (uint8_t*)dest + 1;
+-        src = (uint8_t*)src + 1;
+-
+-        n--;
++void* memmove(void* dest, const void* src, size_t n) {
++    void* orig_dest = dest;
++    uint8_t* d = (uint8_t*)dest;
++    const uint8_t* s = (const uint8_t*)src;
++
++    if (d < s || d >= s + n) {
++        while (n > 0) {
++            *d++ = *s++;
++            n--;
++        }
++    } else if (d > s) {
++        d += n;
++        s += n;
++        while (n > 0) {
++            *(--d) = *(--s);
++            n--;
++        }
+     }
++
++    return orig_dest;
+ }
+ 
+ extern "C"
+diff --git a/src/print.cpp b/src/print.cpp
+index f105ca5..8cce44d 100644
+--- a/src/print.cpp
++++ b/src/print.cpp
+@@ -1,6 +1,7 @@
+ #include <memory>
+ #include <string_view>
+ #include <string.h>
++#include <intrin.h>
+ #include "quibble.h"
+ #include "quibbleproto.h"
+ #include "print.h"
+@@ -463,6 +464,13 @@ void init_gop_console() {
+ }
+ 
+ void print_string(std::string_view s) {
++#if defined(_X86_) || defined(__x86_64__)
++    for (auto c : s) {
++        if (c == '\n')
++            __outbyte(0xe9, '\r');
++        __outbyte(0xe9, (uint8_t)c);
++    }
++#endif
+     if (face)
+         draw_text_ft(s, console_pos, 0x000000, 0xffffff);
+     else {
+@@ -623,6 +631,11 @@ void __imp_longjmp(jmp_buf, int) {
+     abort();
+ }
+ 
++extern "C"
++void longjmp(jmp_buf, int) {
++    abort();
++}
++
+ #elif defined(_X86_)
+ 
+ extern "C"
+@@ -648,13 +661,22 @@ char* getenv(const char*) {
+ }
+ 
+ extern "C"
+-char* strrchr(const char*, int) {
+-    abort();
++const char* quib_strrchr(const char* s, int c) asm("strrchr");
++const char* quib_strrchr(const char* s, int c) {
++    const char* last = nullptr;
++    while (*s) {
++        if (*s == (char)c) last = s;
++        s++;
++    }
++    return (c == 0) ? s : last;
+ }
+ 
+ extern "C"
+-char* strncpy(char*, const char*, size_t) {
+-    abort();
++char* strncpy(char* dst, const char* src, size_t n) {
++    size_t i = 0;
++    for (; i < n && src[i] != 0; i++) dst[i] = src[i];
++    for (; i < n; i++) dst[i] = 0;
++    return dst;
+ }
+ 
+ extern "C"
+@@ -672,6 +694,37 @@ int __mingw_vsnprintf(char*, size_t, const char*, va_list) {
+     abort();
+ }
+ 
++extern "C"
++int __mingw_snprintf(char* s, size_t n, const char*, ...) {
++    if (s && n > 0) s[0] = 0;
++    return 0;
++}
++
++extern "C"
++int __mingw_sprintf(char* s, const char*, ...) {
++    if (s) s[0] = 0;
++    return 0;
++}
++
++extern "C"
++int abs(int x) {
++    return x < 0 ? -x : x;
++}
++
++extern "C"
++float floorf(float x) {
++    int64_t i = (int64_t)x;
++    return (float)((x < (float)i) ? (i - 1) : i);
++}
++
++namespace std {
++inline namespace __1 {
++[[noreturn]] void __libcpp_verbose_abort(const char*, ...) noexcept {
++    while (true) { __asm__ __volatile__("pause"); }
++}
++}
++}
++
+ extern "C"
+ void* hb_malloc_impl2(size_t size) {
+     return ft_alloc(0, size);
+diff --git a/src/quibble.h b/src/quibble.h
+index f6e10fb..1148a6a 100644
+--- a/src/quibble.h
++++ b/src/quibble.h
+@@ -89,6 +89,8 @@ typedef struct {
+     unsigned int part_num;
+     EFI_DEVICE_PATH_PROTOCOL* device_path;
+     ARC_DISK_SIGNATURE arc;
++    bool is_usb;
++    bool is_removable;
+ } block_device;
+ 
+ typedef struct _command_line command_line;
+@@ -153,7 +155,7 @@ EFI_STATUS allocate_kdnet_hw_context(EFI_PE_IMAGE* kdstub, DEBUG_DEVICE_DESCRIPT
+ // print.cpp
+ extern uint8_t* ft_pool;
+ 
+-static constexpr size_t FT_POOL_PAGES = 16777216 >> EFI_PAGE_SHIFT; // 16 MB
++static constexpr size_t FT_POOL_PAGES = 4194304 >> EFI_PAGE_SHIFT; // 4 MB (tuned for 1 GB Bay Trail Compute Stick)
+ 
+ // CSM (not in gnu-efi)
+ 

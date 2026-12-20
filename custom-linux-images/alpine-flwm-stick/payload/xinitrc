@@ -1,0 +1,18 @@
+#!/bin/sh
+# ~/.xinitrc for Alpine FLWM on Intel Compute Stick STCK1A8LFC
+export XDG_RUNTIME_DIR="/tmp/xdg-runtime-$(id -u)"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+
+[ -f "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources"
+xsetroot -solid "#1f2937" 2>/dev/null || true
+xset s off -dpms 2>/dev/null || true
+
+# Launch initial welcome terminal so user immediately has shell + FLWM quick-start guide
+xterm -title "Alpine FLWM - Compute Stick Quick Start" -geometry 84x24+48+48 -e /usr/local/bin/stick-welcome &
+
+if command -v dbus-run-session >/dev/null 2>&1; then
+    exec dbus-run-session -- flwm
+else
+    exec flwm
+fi

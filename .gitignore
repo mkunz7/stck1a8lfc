@@ -5,6 +5,9 @@
 # Build outputs & UEFI intermediates
 build/
 build_ia32/
+work/
+*/work/
+*/*/work/
 */build/
 */build_ia32/
 */*/build/
@@ -28,6 +31,7 @@ compute-stick-uefi/quibble/mingw-sysroot/
 # Disk images, ISOs, raw dumps, and proprietary driver binaries
 *.img
 *.img.gz
+*.img.gz.sha256
 *.raw
 *.iso
 *.wim

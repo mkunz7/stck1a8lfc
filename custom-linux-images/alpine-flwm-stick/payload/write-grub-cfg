@@ -1,0 +1,38 @@
+#!/bin/sh
+# Generate dual-arch (32-bit IA32 + 64-bit X64) GRUB2 config for Intel Compute Stick STCK1A8LFC
+set -eu
+
+ROOT_UUID="$1"
+shift
+
+for CFG in "$@"; do
+    mkdir -p "$(dirname "$CFG")"
+    cat > "$CFG" <<EOF
+set default=0
+set timeout=3
+
+insmod part_gpt
+insmod part_msdos
+insmod fat
+insmod ext2
+insmod all_video
+insmod gfxterm
+
+search --no-floppy --fs-uuid --set=root $ROOT_UUID
+
+menuentry "Alpine Linux 3.25 + FLWM Desktop (Bay Trail Stable)" {
+    linux /boot/vmlinuz-lts root=UUID=$ROOT_UUID rw rootfstype=ext4 modules=sd-mod,usb-storage,uas,mmc_block,sdhci_acpi,ext4 intel_idle.max_cstate=1 i915.fastboot=1 quiet
+    initrd /boot/initramfs-lts
+}
+
+menuentry "Alpine Linux 3.25 + FLWM Desktop (Full C-States / Low Power)" {
+    linux /boot/vmlinuz-lts root=UUID=$ROOT_UUID rw rootfstype=ext4 modules=sd-mod,usb-storage,uas,mmc_block,sdhci_acpi,ext4 i915.fastboot=1 quiet
+    initrd /boot/initramfs-lts
+}
+
+menuentry "Alpine Linux 3.25 (Text Console / Verbose Recovery)" {
+    linux /boot/vmlinuz-lts root=UUID=$ROOT_UUID rw rootfstype=ext4 modules=sd-mod,usb-storage,uas,mmc_block,sdhci_acpi,ext4 intel_idle.max_cstate=1 nomodeset
+    initrd /boot/initramfs-lts
+}
+EOF
+done

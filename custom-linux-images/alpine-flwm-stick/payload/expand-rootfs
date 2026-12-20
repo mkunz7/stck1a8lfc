@@ -1,0 +1,48 @@
+#!/bin/sh
+# Online expand partition 2 (Alpine ext4 root) to fill 100% of the USB SSD / SD / eMMC drive.
+set -eu
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "ERROR: Please run as root (e.g. 'doas expand-rootfs')."
+    exit 1
+fi
+
+ROOT_DEV="$(findmnt -n -o SOURCE / 2>/dev/null || awk '$2=="/"{print $1}' /proc/mounts | head -n1)"
+if [ -z "$ROOT_DEV" ] || [ ! -b "$ROOT_DEV" ]; then
+    echo "ERROR: Could not determine root block device ($ROOT_DEV)."
+    exit 1
+fi
+
+case "$ROOT_DEV" in
+    /dev/mmcblk*p[0-9]*|/dev/nvme*n*p[0-9]*|/dev/loop*p[0-9]*)
+        PART_NUM="${ROOT_DEV##*p}"
+        DISK_DEV="${ROOT_DEV%p"$PART_NUM"}"
+        ;;
+    /dev/*[0-9])
+        PART_NUM="$(printf '%s' "$ROOT_DEV" | sed 's/^.*[^0-9]//')"
+        DISK_DEV="${ROOT_DEV%"$PART_NUM"}"
+        ;;
+    *)
+        echo "ERROR: Unrecognized partition naming scheme: $ROOT_DEV"
+        exit 1
+        ;;
+esac
+
+echo "[*] Root partition : $ROOT_DEV (Disk: $DISK_DEV, Partition #$PART_NUM)"
+echo "[*] Relocating GPT backup header to end of $DISK_DEV..."
+sgdisk -e "$DISK_DEV"
+
+echo "[*] Expanding partition #$PART_NUM to 100% of $DISK_DEV..."
+if command -v growpart >/dev/null 2>&1; then
+    growpart "$DISK_DEV" "$PART_NUM" || echo "    (Partition already at maximum size)"
+else
+    echo ", +" | sfdisk --no-reread -N "$PART_NUM" "$DISK_DEV" || true
+fi
+
+partx -u "$DISK_DEV" 2>/dev/null || partprobe "$DISK_DEV" 2>/dev/null || true
+echo "[*] Growing ext4 filesystem online on $ROOT_DEV..."
+resize2fs "$ROOT_DEV"
+
+echo ""
+echo "[OK] Root filesystem expanded! Current disk space:"
+df -h /

@@ -1,0 +1,39 @@
+#!/bin/sh
+# On-demand Tiny Core wrapper for qemu-system-x86_64 / qemu-system-i386 / qemu-img
+# Keeps idle boot RAM at ~51 MiB and transparently mounts kvm + qemu .tcz extensions on first use.
+set -eu
+
+TOOL="$(basename "$0")"
+TCUSER="$(cat /etc/sysconfig/tcuser 2>/dev/null || echo tc)"
+KVER="$(uname -r)"
+
+for b in qemu-system-x86_64 qemu-system-i386 qemu-img; do
+    if [ -L "/usr/local/bin/$b" ] && [ "$(readlink "/usr/local/bin/$b" 2>/dev/null || true)" = "/opt/stick-bin/qemu-lazy-wrap" ]; then
+        sudo rm -f "/usr/local/bin/$b"
+    fi
+done
+
+QEXT="qemu"
+[ -f "/etc/sysconfig/tcedir/optional/computestick-qemu-11.1.2.tcz" ] && QEXT="computestick-qemu-11.1.2"
+for ext in "kvm-$KVER" "$QEXT"; do
+    if [ ! -f "/usr/local/tce.installed/$ext" ]; then
+        echo "[*] Loading Tiny Core extension: ${ext}.tcz ..." >&2
+        if [ "$(id -u)" -eq 0 ]; then
+            su - "$TCUSER" -c "tce-load -i $ext </dev/null" </dev/null >/dev/null
+        else
+            tce-load -i "$ext" </dev/null >/dev/null
+        fi
+    fi
+done
+
+if [ ! -e /dev/kvm ]; then
+    sudo modprobe kvm-intel 2>/dev/null || true
+fi
+if [ -e /dev/kvm ]; then
+    sudo chmod 0666 /dev/kvm 2>/dev/null || true
+fi
+if grep -q '\[never\]' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null; then
+    sudo sh -c 'echo madvise > /sys/kernel/mm/transparent_hugepage/enabled; echo madvise > /sys/kernel/mm/transparent_hugepage/defrag' 2>/dev/null || true
+fi
+
+exec "/usr/local/bin/$TOOL" "$@"

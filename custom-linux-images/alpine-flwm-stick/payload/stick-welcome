@@ -1,0 +1,34 @@
+#!/bin/sh
+# Welcome & Quick-Start helper displayed in the initial xterm on FLWM startup
+clear
+MEM_USED="$(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf "%.0f / %.0f MiB", (t-a)/1024, t/1024}' /proc/meminfo 2>/dev/null || echo "N/A")"
+ROOT_DEV="$(awk '$2=="/"{print $1}' /proc/mounts | head -n1)"
+DISK_FREE="$(df -h / | awk 'NR==2{printf "%s used of %s (%s free)", $3, $2, $4}')"
+ARCH_EFI="BIOS/Legacy"
+if [ -f /sys/firmware/efi/fw_platform_size ]; then
+    ARCH_EFI="$(cat /sys/firmware/efi/fw_platform_size)-bit UEFI -> $(uname -m) Linux $(uname -r)"
+fi
+
+cat <<EOF
+========================================================================
+  Alpine Linux + FLWM Desktop  --  Intel Compute Stick (STCK1A8LFC)
+========================================================================
+  Boot Mode  : $ARCH_EFI
+  RAM Usage  : $MEM_USED   (512 MiB zram swap active)
+  Root Disk  : $ROOT_DEV   [$DISK_FREE]
+  Login User : stick (password: alpine, passwordless 'doas' enabled)
+------------------------------------------------------------------------
+  HOW TO USE FLWM:
+   * Right-click anywhere on the desktop (or press Alt+Esc / Ctrl+Tab)
+     to open the FLWM application pop-up menu!
+
+  QUICK COMMANDS:
+   * start-vm <iso|qcow2>   -> Launch QEMU/KVM VM (start-vm --help)
+   * doas nmtui             -> Connect to Wi-Fi (Realtek RTL8723BS)
+   * doas expand-rootfs     -> Expand USB SSD partition to 100% online
+   * doas install-to-emmc   -> Install this OS onto internal 8GB eMMC!
+   * dillo &                -> Launch ultra-fast FLTK web browser
+   * pcmanfm &              -> Launch file manager
+========================================================================
+EOF
+exec /bin/sh -l

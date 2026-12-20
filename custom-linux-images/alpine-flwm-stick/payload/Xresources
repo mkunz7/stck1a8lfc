@@ -1,0 +1,20 @@
+Xft.dpi: 96
+Xft.antialias: true
+Xft.hinting: true
+Xft.rgba: rgb
+Xft.hintstyle: hintslight
+
+XTerm*termName: xterm-256color
+XTerm*faceName: DejaVu Sans Mono
+XTerm*faceSize: 11
+XTerm*renderFont: true
+XTerm*background: #161b22
+XTerm*foreground: #e6edf3
+XTerm*cursorColor: #58a6ff
+XTerm*saveLines: 5000
+XTerm*scrollBar: false
+XTerm*selectToClipboard: true
+XTerm*eightBitInput: false
+XTerm*loginShell: true
+XTerm*geometry: 92x26
+XTerm*internalBorder: 8

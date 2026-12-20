@@ -1,0 +1,132 @@
+#!/bin/sh
+# Install Tiny CorePure64 17.1 + FLWM onto internal Compute Stick 8GB eMMC (/dev/mmcblk0)
+# Works in BOTH 32-bit IA32 UEFI (BOOTIA32.EFI) AND 64-bit X64 UEFI (BOOTX64.EFI / EFI/ubuntu/shimx64.efi)
+set -eu
+
+TARGET_DISK="${TARGET_DISK:-/dev/mmcblk0}"
+AUTO_YES=0
+if [ "${1:-}" = "--yes" ] || [ "${1:-}" = "-y" ]; then
+    AUTO_YES=1
+fi
+
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo "$0" "$@"
+fi
+
+TCUSER="$(cat /etc/sysconfig/tcuser 2>/dev/null || echo tc)"
+for ext in gdisk dosfstools e2fsprogs util-linux; do
+    if [ ! -f "/usr/local/tce.installed/$ext" ]; then
+        su - "$TCUSER" -c "tce-load -i $ext"
+    fi
+done
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+if [ ! -b "$TARGET_DISK" ]; then
+    echo "ERROR: Internal eMMC block device $TARGET_DISK not found!"
+    cat /proc/partitions
+    exit 1
+fi
+
+TCE_REAL="$(readlink -f /etc/sysconfig/tcedir)"
+SRC_MNT="$(df -P "$TCE_REAL" | awk 'NR==2{print $6}')"
+SRC_DEV="$(df -P "$TCE_REAL" | awk 'NR==2{print $1}')"
+
+case "$SRC_DEV" in
+    "${TARGET_DISK}"*)
+        echo "ERROR: Already booted from $TARGET_DISK ($SRC_DEV)!"
+        exit 1
+        ;;
+esac
+
+case "$SRC_DEV" in
+    /dev/mmcblk*p[0-9]*|/dev/nvme*n*p[0-9]*|/dev/loop*p[0-9]*)
+        SRC_ESP="${SRC_DEV%p*}p1"
+        ;;
+    /dev/*[0-9])
+        SRC_DISK="$(printf '%s' "$SRC_DEV" | sed 's/[0-9]*$//')"
+        SRC_ESP="${SRC_DISK}1"
+        ;;
+    *)
+        echo "ERROR: Could not locate source EFI System Partition from $SRC_DEV"
+        exit 1
+        ;;
+esac
+
+echo "=================================================================="
+echo " Intel Compute Stick (STCK1A8LFC) - Tiny Core FLWM eMMC Installer"
+echo "=================================================================="
+echo "Source TCE mount     : $SRC_MNT ($SRC_DEV, ESP: $SRC_ESP)"
+echo "Target internal eMMC : $TARGET_DISK"
+echo ""
+echo "WARNING: ALL data on $TARGET_DISK will be PERMANENTLY ERASED!"
+echo "Layout:"
+echo "  - ${TARGET_DISK}p1 : 128 MiB FAT32 Dual-Arch UEFI ESP (32-bit + 64-bit)"
+echo "  - ${TARGET_DISK}p2 : Remaining (~7.0 GiB) ext4 Persistent Tiny Core"
+echo "  - Disk used        : ~145 MiB (leaving ~6.8 GiB free on the 8GB eMMC!)"
+echo ""
+
+if [ "$AUTO_YES" -ne 1 ]; then
+    printf "Type YES (all caps) to erase %s and install Tiny Core FLWM: " "$TARGET_DISK"
+    read -r CONFIRM
+    if [ "$CONFIRM" != "YES" ]; then
+        echo "Aborted."
+        exit 1
+    fi
+fi
+
+echo "[1/5] Unmounting any active partitions on $TARGET_DISK..."
+for p in "${TARGET_DISK}"p* "${TARGET_DISK}"[0-9]*; do
+    [ -b "$p" ] || continue
+    swapoff "$p" 2>/dev/null || true
+    umount -f "$p" 2>/dev/null || true
+done
+
+echo "[2/5] Creating GPT partition table on $TARGET_DISK..."
+sgdisk --zap-all "$TARGET_DISK"
+sgdisk -n 1:2048:+128M -t 1:EF00 -c 1:"TC_ESP" "$TARGET_DISK"
+sgdisk -n 2:0:0        -t 2:8300 -c 2:"TC_DATA" "$TARGET_DISK"
+blockdev --rereadpt "$TARGET_DISK" 2>/dev/null || true
+udevadm settle 2>/dev/null || sleep 2
+
+case "$TARGET_DISK" in
+    *mmcblk*|*nvme*|*loop*) P1="${TARGET_DISK}p1"; P2="${TARGET_DISK}p2" ;;
+    *)                       P1="${TARGET_DISK}1";  P2="${TARGET_DISK}2"  ;;
+esac
+
+echo "[3/5] Formatting $P1 (FAT32) and $P2 (ext4)..."
+mkfs.vfat -F 32 -n TC_EMMC_EFI "$P1"
+mkfs.ext4 -F -L TC_EMMC -O ^metadata_csum_seed "$P2"
+P2_UUID="$(/usr/local/sbin/blkid -s UUID -o value "$P2" 2>/dev/null || blkid "$P2" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')"
+
+MNT_SRC_ESP="/tmp/src_esp_$$"
+MNT_DST_ESP="/tmp/dst_esp_$$"
+MNT_DST_DAT="/tmp/dst_dat_$$"
+mkdir -p "$MNT_SRC_ESP" "$MNT_DST_ESP" "$MNT_DST_DAT"
+
+mount -t vfat -o ro "$SRC_ESP" "$MNT_SRC_ESP"
+mount -t vfat "$P1" "$MNT_DST_ESP"
+mount -t ext4 -o noatime "$P2" "$MNT_DST_DAT"
+
+echo "[4/5] Copying kernel, initrd, extensions (/tce), /home, /opt, and dual-UEFI bootloaders..."
+cp -a "$MNT_SRC_ESP"/* "$MNT_DST_ESP/"
+cp -a "$SRC_MNT/boot" "$MNT_DST_DAT/"
+cp -a "$SRC_MNT/tce"  "$MNT_DST_DAT/"
+cp -a "$SRC_MNT/opt"  "$MNT_DST_DAT/"
+cp -a "$SRC_MNT/home" "$MNT_DST_DAT/"
+
+/usr/local/sbin/write-tc-grub-cfg "$P2_UUID" \
+    "$MNT_DST_DAT/boot/grub/grub.cfg" \
+    "$MNT_DST_ESP/EFI/BOOT/grub.cfg" \
+    "$MNT_DST_ESP/EFI/ubuntu/grub.cfg"
+
+echo "[5/5] Syncing eMMC flash..."
+sync
+umount "$MNT_SRC_ESP" "$MNT_DST_ESP" "$MNT_DST_DAT"
+rmdir "$MNT_SRC_ESP" "$MNT_DST_ESP" "$MNT_DST_DAT" 2>/dev/null || true
+
+echo ""
+echo "=================================================================="
+echo " SUCCESS! Tiny CorePure64 17.1 + FLWM is installed on $TARGET_DISK!"
+echo " - Boots in BOTH 'Windows 32-bit' AND 'Ubuntu 64-bit' BIOS modes."
+echo " - Power off, unplug the USB drive, and enjoy ~65 MiB idle RAM!"
+echo "=================================================================="

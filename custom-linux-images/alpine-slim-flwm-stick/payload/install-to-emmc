@@ -1,0 +1,114 @@
+#!/bin/sh
+# Install running Alpine-Slim 3.25 + FLWM onto internal Compute Stick 8GB eMMC (/dev/mmcblk0)
+# Supports BOTH 64-bit UEFI (BOOTX64.EFI / EFI/ubuntu/shimx64.efi) AND 32-bit UEFI (BOOTIA32.EFI).
+set -eu
+
+TARGET_DISK="${TARGET_DISK:-/dev/mmcblk0}"
+AUTO_YES=0
+if [ "${1:-}" = "--yes" ] || [ "${1:-}" = "-y" ]; then
+    AUTO_YES=1
+fi
+
+if [ "$(id -u)" -ne 0 ]; then
+    exec doas "$0" "$@"
+fi
+
+if [ ! -b "$TARGET_DISK" ]; then
+    echo "ERROR: Internal eMMC block device $TARGET_DISK not found!"
+    lsblk
+    exit 1
+fi
+
+ROOT_SRC="$(findmnt -n -o SOURCE / 2>/dev/null || awk '$2=="/"{print $1}' /proc/mounts | head -n1)"
+case "$ROOT_SRC" in
+    "${TARGET_DISK}"*)
+        echo "ERROR: Already booted from $TARGET_DISK ($ROOT_SRC)!"
+        exit 1
+        ;;
+esac
+
+echo "=================================================================="
+echo " Intel Compute Stick (STCK1A8LFC) - Alpine-Slim FLWM eMMC Installer"
+echo "=================================================================="
+echo "Target internal eMMC : $TARGET_DISK"
+lsblk "$TARGET_DISK" || true
+echo ""
+echo "WARNING: ALL existing data on $TARGET_DISK will be PERMANENTLY ERASED!"
+echo "Layout:"
+echo "  - ${TARGET_DISK}p1 : 64 MiB FAT32 Dual-Arch UEFI ESP (32-bit + 64-bit)"
+echo "  - ${TARGET_DISK}p2 : Remaining (~7.06 GiB) ext4 Alpine-Slim Root (~220 MiB used!)"
+echo "  - Swap             : 512 MiB zstd zram in RAM (protects eMMC wear)"
+echo ""
+
+if [ "$AUTO_YES" -ne 1 ]; then
+    printf "Type YES (all caps) to erase %s and install Alpine-Slim FLWM: " "$TARGET_DISK"
+    read -r CONFIRM
+    if [ "$CONFIRM" != "YES" ]; then
+        echo "Aborted."
+        exit 1
+    fi
+fi
+
+echo "[1/6] Unmounting any active partitions on $TARGET_DISK..."
+for p in "${TARGET_DISK}"p* "${TARGET_DISK}"[0-9]*; do
+    [ -b "$p" ] || continue
+    swapoff "$p" 2>/dev/null || true
+    umount -f "$p" 2>/dev/null || true
+done
+
+echo "[2/6] Partitioning $TARGET_DISK (GPT: 64 MiB ESP + ext4 root)..."
+wipefs -a "$TARGET_DISK" 2>/dev/null || true
+sgdisk --zap-all "$TARGET_DISK"
+sgdisk -n 1:2048:+64M -t 1:EF00 -c 1:"ALPINE_ESP" "$TARGET_DISK"
+sgdisk -n 2:0:0       -t 2:8300 -c 2:"ALPINE_ROOT" "$TARGET_DISK"
+partprobe "$TARGET_DISK" 2>/dev/null || partx -u "$TARGET_DISK" 2>/dev/null || mdev -s 2>/dev/null || true
+sleep 2
+
+case "$TARGET_DISK" in
+    *mmcblk*|*nvme*|*loop*) P1="${TARGET_DISK}p1"; P2="${TARGET_DISK}p2" ;;
+    *)                       P1="${TARGET_DISK}1";  P2="${TARGET_DISK}2"  ;;
+esac
+
+echo "[3/6] Formatting $P1 (FAT32) and $P2 (ext4)..."
+mkfs.vfat -F 32 -n EMMC_EFI "$P1"
+mkfs.ext4 -F -L EMMC_ROOT -O ^metadata_csum_seed "$P2"
+
+EFI_UUID="$(blkid -s UUID -o value "$P1")"
+ROOT_UUID="$(blkid -s UUID -o value "$P2")"
+
+MNT="/mnt/emmc_install"
+mkdir -p "$MNT"
+mount -t ext4 -o noatime "$P2" "$MNT"
+mkdir -p "$MNT/boot/efi"
+mount -t vfat "$P1" "$MNT/boot/efi"
+
+echo "[4/6] Copying Alpine-Slim + FLWM root filesystem to eMMC..."
+tar -C / --one-file-system --exclude=./tmp/* --exclude=./mnt/* --exclude=./Lost+found -cf - . | tar -C "$MNT" -xpf -
+mkdir -p "$MNT/dev" "$MNT/proc" "$MNT/sys" "$MNT/tmp" "$MNT/run" "$MNT/mnt" "$MNT/media"
+chmod 1777 "$MNT/tmp"
+
+echo "[5/6] Installing Dual-Architecture UEFI Bootloaders (32-bit IA32 + 64-bit X64)..."
+cp -a /boot/efi/* "$MNT/boot/efi/"
+
+cat > "$MNT/etc/fstab" <<EOF
+UUID=$ROOT_UUID  /          ext4  rw,noatime,commit=30,errors=remount-ro  0 1
+UUID=$EFI_UUID   /boot/efi  vfat  rw,noatime,fmask=0022,dmask=0022        0 2
+EOF
+
+/usr/local/sbin/write-grub-cfg "$ROOT_UUID" \
+    "$MNT/boot/grub/grub.cfg" \
+    "$MNT/boot/efi/EFI/BOOT/grub.cfg" \
+    "$MNT/boot/efi/EFI/ubuntu/grub.cfg"
+
+echo "[6/6] Syncing eMMC flash..."
+sync
+umount "$MNT/boot/efi"
+umount "$MNT"
+rmdir "$MNT" 2>/dev/null || true
+
+echo ""
+echo "=================================================================="
+echo " SUCCESS! Alpine-Slim 3.25 + FLWM is installed on $TARGET_DISK!"
+echo " - Works in BOTH 'Ubuntu 64-bit' AND 'Windows 32-bit' BIOS modes."
+echo " - Unplug the USB drive and boot straight from internal 8GB eMMC!"
+echo "=================================================================="

@@ -1,0 +1,258 @@
+#!/bin/sh
+# Lightweight QEMU/KVM VM launcher tuned for the 1 GB Intel Compute Stick (STCK1A8LFC)
+# Works across Alpine-Slim, Alpine Full, and Tiny CorePure64 (X11 desktop or headless console).
+set -eu
+
+run_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v doas >/dev/null 2>&1; then
+        doas "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    else
+        return 1
+    fi
+}
+
+ensure_kvm_and_qemu() {
+    # Tiny Core on-demand extension loader if not loaded yet
+    if command -v tce-load >/dev/null 2>&1; then
+        TCUSER="$(cat /etc/sysconfig/tcuser 2>/dev/null || echo tc)"
+        KVER="$(uname -r)"
+        for ext in "kvm-$KVER" "qemu"; do
+            if [ ! -f "/usr/local/tce.installed/$ext" ]; then
+                echo "[*] Loading Tiny Core extension: ${ext}.tcz ..."
+                if [ "$(id -u)" -eq 0 ]; then
+                    su - "$TCUSER" -c "tce-load -i $ext" >/dev/null
+                else
+                    tce-load -i "$ext" >/dev/null
+                fi
+            fi
+        done
+    fi
+
+    if [ ! -e /dev/kvm ]; then
+        run_root modprobe kvm_intel 2>/dev/null || run_root modprobe kvm-intel 2>/dev/null || true
+    fi
+    if [ -e /dev/kvm ] && [ ! -w /dev/kvm ]; then
+        run_root chmod 0666 /dev/kvm 2>/dev/null || true
+    fi
+}
+
+mem_avail_mb() {
+    awk '/MemAvailable/{printf "%.0f", $2/1024}' /proc/meminfo
+}
+
+default_guest_ram_mb() {
+    avail="$(mem_avail_mb)"
+    if [ -n "${DISPLAY:-}" ]; then
+        reserve=160
+    else
+        reserve=110
+    fi
+    rec="$((avail - reserve))"
+    if [ "$rec" -gt 768 ]; then
+        rec=768
+    elif [ "$rec" -lt 128 ]; then
+        rec=128
+    fi
+    echo "$rec"
+}
+
+find_ovmf() {
+    for p in \
+        /usr/share/OVMF/OVMF.fd \
+        /usr/share/ovmf/OVMF.fd \
+        /usr/share/qemu/edk2-x86_64-code.fd \
+        /usr/local/share/qemu/edk2-x86_64-code.fd; do
+        if [ -f "$p" ]; then
+            echo "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+show_status_and_help() {
+    avail="$(mem_avail_mb)"
+    rec="$(default_guest_ram_mb)"
+    thp="$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo N/A)"
+    if [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+        kvm_msg="READY (/dev/kvm hardware VT-x active)"
+    elif [ -e /dev/kvm ]; then
+        kvm_msg="PRESENT (/dev/kvm exists; permissions auto-fixed on launch)"
+    else
+        kvm_msg="TCG fallback (/dev/kvm not detected — enable Intel VT-x in BIOS)"
+    fi
+
+    cat <<EOF
+========================================================================
+  Compute Stick QEMU/KVM Launcher (start-vm)
+========================================================================
+  KVM Acceleration : $kvm_msg
+  THP EPT Policy   : $thp
+  Host Available   : ${avail} MiB (+ $(awk '/zram/{printf "%.0f", $3/1024}' /proc/swaps 2>/dev/null || echo 0) MiB zram swap)
+  Safe Guest -m    : ~${rec} MiB recommended right now (tip: boot 'nox' console mode for ~768M)
+------------------------------------------------------------------------
+Usage:
+  start-vm --create <disk.qcow2> [size]     Create virtual disk (default: 4G)
+  start-vm <disk-or-iso> [options] [-- extra qemu args...]
+
+Options:
+  --ram <MB>            Guest RAM in MiB (default: auto ~${rec}M based on free RAM)
+  --smp <N>             Guest vCPUs (default: 2; Z3735F has 4 cores)
+  --cdrom <file.iso>    Attach installer ISO alongside virtual disk
+  --ide                 Use legacy IDE + e1000 NIC (for WinXP/Win7/DOS without VirtIO)
+  --uefi                Boot guest with 64-bit OVMF/EDK2 UEFI firmware
+  --headless            Serial/console only (-nographic, great for 'nox' SSH/console host)
+  --vnc [display]       Expose guest display over VNC (default :0 -> port 5900)
+  --ssh-port <port>     Forward host TCP <port> -> guest :22 (e.g. --ssh-port 2222)
+
+Examples:
+  start-vm --create ~/vm.qcow2 6G
+  start-vm ~/vm.qcow2 --cdrom ~/alpine.iso --ram 512
+  start-vm ~/tinycore.iso --ram 384
+  qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 512M -cdrom guest.iso
+========================================================================
+EOF
+}
+
+if [ "${1:-}" = "" ] || [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    show_status_and_help
+    exit 0
+fi
+
+ensure_kvm_and_qemu
+
+if [ "${1:-}" = "--create" ]; then
+    DISK_OUT="${2:-}"
+    DISK_SIZE="${3:-4G}"
+    if [ -z "$DISK_OUT" ]; then
+        echo "Usage: start-vm --create <disk.qcow2> [size, e.g. 4G]"
+        exit 1
+    fi
+    exec qemu-img create -f qcow2 "$DISK_OUT" "$DISK_SIZE"
+fi
+
+PRIMARY=""
+RAM_MB=""
+SMP="2"
+CDROM_ISO=""
+USE_IDE=0
+USE_UEFI=0
+HEADLESS=0
+VNC_DISP=""
+SSH_PORT=""
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --ram|-m)      RAM_MB="${2:?missing MB}"; shift 2 ;;
+        --smp)         SMP="${2:?missing count}"; shift 2 ;;
+        --cdrom)       CDROM_ISO="${2:?missing iso}"; shift 2 ;;
+        --ide)         USE_IDE=1; shift ;;
+        --uefi)        USE_UEFI=1; shift ;;
+        --headless|--nographic) HEADLESS=1; shift ;;
+        --vnc)
+            if [ "${2:-}" != "" ] && [ "${2#-}" = "$2" ]; then
+                VNC_DISP="$2"; shift 2
+            else
+                VNC_DISP=":0"; shift
+            fi
+            ;;
+        --ssh-port)    SSH_PORT="${2:?missing port}"; shift 2 ;;
+        --)            shift; break ;;
+        -*)            break ;;
+        *)
+            if [ -z "$PRIMARY" ]; then
+                PRIMARY="$1"; shift
+            else
+                break
+            fi
+            ;;
+    esac
+done
+
+if [ -z "$RAM_MB" ]; then
+    RAM_MB="$(default_guest_ram_mb)"
+fi
+
+if [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+    set -- -enable-kvm -cpu host "$@"
+else
+    echo "[!] /dev/kvm unavailable; falling back to software TCG emulation."
+    set -- -accel tcg,thread=multi -cpu max "$@"
+fi
+
+# Display selection
+if [ "$HEADLESS" -eq 1 ]; then
+    set -- -nographic "$@"
+elif [ -n "$VNC_DISP" ]; then
+    set -- -display "vnc=${VNC_DISP}" "$@"
+elif [ -n "${DISPLAY:-}" ]; then
+    if qemu-system-x86_64 -display help 2>/dev/null | grep -q "^sdl$"; then
+        set -- -display sdl "$@"
+    elif qemu-system-x86_64 -display help 2>/dev/null | grep -q "^gtk$"; then
+        set -- -display gtk "$@"
+    fi
+else
+    if qemu-system-x86_64 -display help 2>/dev/null | grep -q "^curses$"; then
+        set -- -display curses "$@"
+    else
+        set -- -nographic "$@"
+    fi
+fi
+
+# UEFI firmware if requested
+if [ "$USE_UEFI" -eq 1 ]; then
+    OVMF_FD="$(find_ovmf || true)"
+    if [ -z "$OVMF_FD" ]; then
+        echo "ERROR: OVMF/EDK2 UEFI firmware not found."
+        exit 1
+    fi
+    case "$OVMF_FD" in
+        *edk2-x86_64-code.fd)
+            set -- -drive "if=pflash,format=raw,readonly=on,file=$OVMF_FD" "$@"
+            ;;
+        *)
+            set -- -bios "$OVMF_FD" "$@"
+            ;;
+    esac
+fi
+
+# Networking (user-mode SLIRP NAT)
+NET_MODEL="virtio-net-pci"
+[ "$USE_IDE" -eq 1 ] && NET_MODEL="e1000"
+if [ -n "$SSH_PORT" ]; then
+    set -- -nic "user,model=${NET_MODEL},hostfwd=tcp::${SSH_PORT}-:22" "$@"
+else
+    set -- -nic "user,model=${NET_MODEL}" "$@"
+fi
+
+# Storage (auto-detect .iso vs disk image)
+if [ -n "$PRIMARY" ]; then
+    case "$PRIMARY" in
+        *.iso|*.ISO)
+            set -- -cdrom "$PRIMARY" -boot d "$@"
+            ;;
+        *)
+            if [ "$USE_IDE" -eq 1 ]; then
+                set -- -hda "$PRIMARY" "$@"
+            else
+                set -- -drive "file=$PRIMARY,if=virtio" "$@"
+            fi
+            if [ -n "$CDROM_ISO" ]; then
+                set -- -cdrom "$CDROM_ISO" -boot order=dc "$@"
+            fi
+            ;;
+    esac
+elif [ -n "$CDROM_ISO" ]; then
+    set -- -cdrom "$CDROM_ISO" -boot d "$@"
+fi
+
+echo "[*] Launching QEMU VM: RAM=${RAM_MB}M SMP=${SMP} ..."
+exec qemu-system-x86_64 \
+    -smp "$SMP" \
+    -m "${RAM_MB}M" \
+    -usb -device usb-tablet \
+    "$@"

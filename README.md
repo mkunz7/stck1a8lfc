@@ -6,7 +6,7 @@ Out of the box, the `STCK1A8LFC` firmware locks out **both** modern 64-bit Windo
 * Its **`Windows 8.1/10 32-bit` BIOS mode** runs pure 32-bit IA32 Class-3 UEFI (`BOOTIA32.EFI`) with no CSM ([CloverBootloader #509](https://github.com/CloverHackyColor/CloverBootloader/issues/509)).
 * Its **`Ubuntu 14.04 64-bit` BIOS mode** runs 64-bit X64 UEFI (`BOOTX64.EFI`) with no CSM, no legacy `INT 10h`/`INT 13h`, and Linux-only PCI/ACPI strapping that breaks 64-bit Windows ACPI, PMIC, graphics, audio, and SDIO Wi-Fi.
 
-This repository contains two complete projects solving both ends of the spectrum in freestanding C, C++20, and x86/x86\_64 assembly:
+This repository contains three complete project suites solving modern 64-bit Windows, legacy 32-bit Windows XP, and ultra-low-RAM 64-bit Linux + KVM hosting on the `STCK1A8LFC`:
 
 ---
 
@@ -33,6 +33,19 @@ A **zero-dependency, freestanding bare-metal 64-bit UEFI Type-1 micro-hypervisor
 ```bash
 cd compute-stick-vtx-xp
 ./build_all.sh
+```
+
+---
+
+### 3. [`custom-linux-images/`](./custom-linux-images/README.md) — Ultra-Lightweight Dual-Arch UEFI (`IA32` + `X64`) 64-Bit Linux + FLWM + QEMU/KVM Distros
+Three reproducible, zero-root image builders (`macOS` & `Linux`) tailored for the `1 GB` RAM Compute Stick—booting natively in **both** `Windows 32-bit` (`BOOTIA32.EFI` via `CONFIG_EFI_MIXED=y`) and `Ubuntu 64-bit` (`BOOTX64.EFI`) BIOS modes with `RTL8723BS` SDIO Wi-Fi, Bay Trail HDMI LPE Audio, `install-to-emmc`, `transparent_hugepage=madvise` 2 MiB EPT pages, and pre-configured `QEMU 11.1 + KVM` (`start-vm`):
+* **[`tinycore-flwm-stick/`](./custom-linux-images/tinycore-flwm-stick/README.md):** Tiny CorePure64 17.1 (`Xfbdev` + `FLWM`) — **`51–80 MiB` idle RAM at desktop** (`856–885 MiB` free for VMs).
+* **[`alpine-slim-flwm-stick/`](./custom-linux-images/alpine-slim-flwm-stick/README.md):** Alpine 3.25 (`mdevd` + `FLWM` + on-demand `enable-3d` / `disable-3d` OpenGL toggle) — **`109–113 MiB` idle RAM at desktop**.
+* **[`alpine-flwm-stick/`](./custom-linux-images/alpine-flwm-stick/README.md):** Alpine 3.25 (`Xorg` + always-on 3D Mesa `crocus` + `NetworkManager`) — **`195–210 MiB` idle RAM at desktop**.
+
+```bash
+cd custom-linux-images/alpine-slim-flwm-stick   # or tinycore-flwm-stick / alpine-flwm-stick
+./build.sh
 ```
 
 ---

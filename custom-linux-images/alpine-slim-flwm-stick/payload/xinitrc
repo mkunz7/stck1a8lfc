@@ -1,0 +1,9 @@
+#!/bin/sh
+# ~/.xinitrc for Alpine-Slim 3.25 + FLWM (no dbus, no desktop bloat)
+xsetroot -solid "#1e293b" 2>/dev/null || true
+xset s off -dpms 2>/dev/null || true
+
+# Launch Suckless Terminal (st, ~2.5 MiB RSS) with live RAM/THP/KVM quick-start
+st -t "Alpine-Slim FLWM - Compute Stick" -g 82x23+42+42 -e /usr/local/bin/stick-welcome &
+
+exec flwm

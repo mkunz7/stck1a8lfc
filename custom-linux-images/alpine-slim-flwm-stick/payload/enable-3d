@@ -1,0 +1,44 @@
+#!/bin/sh
+# Toggle 3D hardware OpenGL / Glamor / VA-API acceleration (Intel Gen7 Crocus Mesa)
+# Usage:
+#   doas enable-3d          -> Install Mesa Gallium + Intel VA-API and enable GLX/Glamor
+#   doas enable-3d --off    -> Switch Xorg back to ultra-low-RAM 2D mode (saves ~65 MiB RAM for VMs!)
+set -eu
+
+CONF_2D="/etc/X11/xorg.conf.d/10-2d-slim.conf"
+
+if [ "$(id -u)" -ne 0 ]; then
+    exec doas "$0" "$@"
+fi
+
+write_2d_conf() {
+    mkdir -p /etc/X11/xorg.conf.d
+    cat > "$CONF_2D" <<'EOF'
+# Ultra-low-RAM 2D mode: prevents Xorg from dlopen()-ing libgallium + libLLVM (~65-80 MiB RAM saved)
+Section "Module"
+    Disable "glx"
+    Disable "glamoregl"
+EndSection
+EOF
+}
+
+if [ "${1:-}" = "--off" ] || [ "${1:-}" = "disable" ]; then
+    write_2d_conf
+    echo "[OK] 2D ultra-low-RAM Xorg config restored ($CONF_2D)."
+    echo "     Log out / restart X (or reboot) to reclaim ~65 MiB of Mesa/LLVM RAM (ideal before running QEMU VMs)."
+    exit 0
+fi
+
+echo "[*] Installing Intel Bay Trail Gen7 3D OpenGL (Mesa Crocus) + VA-API video acceleration..."
+apk update
+apk add --no-cache mesa-dri-gallium mesa-va-gallium libva-intel-driver mesa-utils
+
+rm -f "$CONF_2D"
+
+echo ""
+echo "======================================================================="
+echo " [OK] 3D Hardware Acceleration ENABLED (Intel HD Graphics Gen7 Crocus)!"
+echo "  - Restart X (close FLWM / 'pkill Xorg' on tty1) or reboot to activate."
+echo "  - Verify after X restarts : glxinfo -B"
+echo "  - Switch back to 2D slim  : doas disable-3d   (or 'doas enable-3d --off')"
+echo "======================================================================="

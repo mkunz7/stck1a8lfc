@@ -1,0 +1,40 @@
+#!/bin/sh
+# Welcome & Live RAM/KVM Telemetry displayed in st (Suckless Terminal) on FLWM startup
+clear
+MEM_TOTAL="$(awk '/MemTotal/{printf "%.0f", $2/1024}' /proc/meminfo)"
+MEM_AVAIL="$(awk '/MemAvailable/{printf "%.0f", $2/1024}' /proc/meminfo)"
+MEM_UNAVAIL="$((MEM_TOTAL - MEM_AVAIL))"
+FREE_USED="$(free -m | awk '/^Mem:/{print $3}')"
+ZRAM_MB="$(awk '/zram/{printf "%.0f", $3/1024}' /proc/swaps 2>/dev/null)"
+[ -n "$ZRAM_MB" ] || ZRAM_MB=0
+THP_MODE="$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo N/A)"
+KVM_STATE="$([ -e /dev/kvm ] && echo '/dev/kvm ready' || echo 'load kvm_intel')"
+MODE_3D="$([ -f /etc/X11/xorg.conf.d/10-2d-slim.conf ] && echo '2D Slim (doas enable-3d for OpenGL)' || echo '3D Mesa Crocus Enabled')"
+DISK_FREE="$(df -h / | awk 'NR==2{printf "%s (%s used of %s, %s free)", $1, $3, $2, $4}')"
+ARCH_EFI="BIOS/Legacy"
+if [ -f /sys/firmware/efi/fw_platform_size ]; then
+    ARCH_EFI="$(cat /sys/firmware/efi/fw_platform_size)-bit UEFI -> $(uname -m) Linux $(uname -r)"
+fi
+
+cat <<EOF
+========================================================================
+  Alpine-Slim 3.25 + FLWM  --  Intel Compute Stick (STCK1A8LFC)
+========================================================================
+  Boot Mode   : $ARCH_EFI
+  Used RAM    : ${FREE_USED} MiB (free -m)  |  Non-cache: ${MEM_UNAVAIL} / ${MEM_TOTAL} MiB
+  Free RAM    : ${MEM_AVAIL} MiB available  (+ ${ZRAM_MB} MiB zram swap)
+  THP / KVM   : ${THP_MODE}  |  ${KVM_STATE}
+  Graphics    : ${MODE_3D}
+  Root Disk   : ${DISK_FREE}
+------------------------------------------------------------------------
+  RIGHT-CLICK DESKTOP FOR FLWM MENU  |  QUICK COMMANDS (user: stick):
+   * start-vm <iso|qcow2>   -> Launch QEMU/KVM VM (start-vm --help)
+   * doas connect-wifi      -> Scan & connect Wi-Fi (0 daemon RAM idle)
+   * doas enable-3d         -> Install/enable Intel Gen7 3D Mesa OpenGL
+   * doas disable-3d        -> Revert to 2D slim mode (~65 MiB saved)
+   * doas expand-rootfs     -> Expand USB SSD partition to 100% online
+   * doas install-to-emmc   -> Install Alpine-Slim FLWM to 8GB eMMC!
+   * xfe &   |   dillo &    -> Fast File Manager / FLTK Web Browser
+========================================================================
+EOF
+exec /bin/sh -l

@@ -22,6 +22,8 @@ compute-stick-uefi/quibble_standalone_installer/payload/drivers_x64/
 compute-stick-uefi/quibble_standalone_installer/payload/drivers_ia32/
 compute-stick-vtx-xp/build/test_chipset_host
 compute-stick-vtx-xp/usb_stage/EFI/
+compute-stick-linux-kvm-xp/.work_alpine/
+*.sqfs
 
 # Bootstrapped third-party source trees for Quibble (fetched by quibble/bootstrap_deps.sh)
 compute-stick-uefi/quibble/freetype/

@@ -1,0 +1,21 @@
+# ============================================================================
+# Intel Compute Stick — Windows XP Appliance Configuration (\wifi.txt)
+# ============================================================================
+# Edit SSID and PSK below on any computer (Mac / Windows / Linux) to connect
+# the Compute Stick's onboard Realtek RTL8723BS Wi-Fi automatically at boot!
+# Windows XP receives internet automatically through its virtual RTL8139 NIC.
+
+SSID=
+PSK=
+
+# Guest RAM in MiB (768 MiB backed by zram + USB SSD swap safety net)
+RAM_MB=768
+
+# Mouse input mode for KVM:
+#   MOUSE=tablet  -> 1:1 Absolute USB HID Tablet (-usb -device usb-tablet; Ctrl+Alt+M toggles live!)
+#   MOUSE=ps2     -> Relative PS/2 Mouse (ideal for 3D FPS mouselook games)
+MOUSE=tablet
+
+# Root SSH password for hypervisor shell (ssh root@<IP>, or press F10 locally)
+SSH_PASS=xp
+# SAFE_VIDEO=0

@@ -6,7 +6,7 @@ Out of the box, the `STCK1A8LFC` firmware locks out **both** modern 64-bit Windo
 * Its **`Windows 8.1/10 32-bit` BIOS mode** runs pure 32-bit IA32 Class-3 UEFI (`BOOTIA32.EFI`) with no CSM ([CloverBootloader #509](https://github.com/CloverHackyColor/CloverBootloader/issues/509)).
 * Its **`Ubuntu 14.04 64-bit` BIOS mode** runs 64-bit X64 UEFI (`BOOTX64.EFI`) with no CSM, no legacy `INT 10h`/`INT 13h`, and Linux-only PCI/ACPI strapping that breaks 64-bit Windows ACPI, PMIC, graphics, audio, and SDIO Wi-Fi.
 
-This repository contains three complete project suites solving modern 64-bit Windows, legacy 32-bit Windows XP, and ultra-low-RAM 64-bit Linux + KVM hosting on the `STCK1A8LFC`:
+This repository contains four complete project suites solving modern 64-bit Windows, legacy 32-bit Windows XP (via both a 423 KB bare-metal UEFI VT-x hypervisor and a 19 MB EFI-stub Micro-Linux + KVM appliance), and ultra-low-RAM 64-bit Linux + KVM hosting on the `STCK1A8LFC`:
 
 ---
 
@@ -37,7 +37,19 @@ cd compute-stick-vtx-xp
 
 ---
 
-### 3. [`custom-linux-images/`](./custom-linux-images/README.md) — Ultra-Lightweight Dual-Arch UEFI (`IA32` + `X64`) 64-Bit Linux + FLWM + QEMU/KVM Distros
+### 3. [`compute-stick-linux-kvm-xp/`](./compute-stick-linux-kvm-xp/README.md) — `XpLinux`: 19 MB Unified EFI-Stub Micro-Linux + KVM Windows XP Appliance (+ Dual-Boot Selector)
+Turns a single **Unified EFI-Stub Linux kernel (`\EFI\LINUX\XPLINUX.EFI`)** and a `0 MB`-tmpfs loop-mounted Stage-2 SquashFS (`xplinux.sqfs`) into an invisible hardware driver translation layer for **32-bit Windows XP SP3**—coexisting side-by-side on the same FAT32 USB drive with `XpVtx.efi` behind a freestanding **6.5 KB UEFI Dual-Boot Selector (`src/boot_chooser.c`)** (see **[`WINDOWS_XP_HYPERVISORS.md`](./WINDOWS_XP_HYPERVISORS.md)** for the full side-by-side architectural comparison):
+* **Modern Bay Trail Silicon -> Inbox XP Hardware:** Bridges onboard `Realtek RTL8723BS` SDIO Wi-Fi (`\wifi.txt`) to XP's inbox `RTL8139` NIC, Intel Bay Trail `snd-hdmi-lpe-audio` (`48 kHz S32_LE`, `80ms/20ms` ALSA) to XP's inbox `AC'97` sound card, and XHCI USB to a live **`Ctrl+Alt+M`-switchable** `usb-tablet` / `PS/2` mouse.
+* **`768 MB` XP Guest RAM on a `1 GB` Stick:** Combines `0 MB`-copy SquashFS + `768 MB zstd zram0` (`p=100`) + async `512 MB \xpswap.bin` (`p=10`) + KSM, rendered directly onto `/dev/fb0` by a custom **66 KB static C console (`src/xp_fb_viewer.c`)** with an instant `F10` local root shell (`tty2`) and Dropbear SSH.
+
+```bash
+# Build both Windows XP hypervisor projects (XpVtx + XpLinux + Dual-Boot Selector):
+./build_xp_projects.sh --docker   # or --local / --remote root@<linux-ip> / --efi-only
+```
+
+---
+
+### 4. [`custom-linux-images/`](./custom-linux-images/README.md) — Ultra-Lightweight Dual-Arch UEFI (`IA32` + `X64`) 64-Bit Linux + FLWM + QEMU/KVM Distros
 Three reproducible, zero-root image builders (`macOS` & `Linux`) tailored for the `1 GB` RAM Compute Stick—booting natively in **both** `Windows 32-bit` (`BOOTIA32.EFI` via `CONFIG_EFI_MIXED=y`) and `Ubuntu 64-bit` (`BOOTX64.EFI`) BIOS modes with `RTL8723BS` SDIO Wi-Fi, Bay Trail HDMI LPE Audio, `install-to-emmc`, `transparent_hugepage=madvise` 2 MiB EPT pages, and pre-configured `QEMU 11.1 + KVM` (`start-vm`):
 * **[`tinycore-flwm-stick/`](./custom-linux-images/tinycore-flwm-stick/README.md):** Tiny CorePure64 17.1 (`Xfbdev` + `FLWM`) — **`51–80 MiB` idle RAM at desktop** (`856–885 MiB` free for VMs).
 * **[`alpine-slim-flwm-stick/`](./custom-linux-images/alpine-slim-flwm-stick/README.md):** Alpine 3.25 (`mdevd` + `FLWM` + on-demand `enable-3d` / `disable-3d` OpenGL toggle) — **`109–113 MiB` idle RAM at desktop**.

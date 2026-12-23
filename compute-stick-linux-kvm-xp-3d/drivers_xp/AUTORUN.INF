@@ -1,0 +1,3 @@
+[autorun]
+label=XpLinux-3D Drivers (OpenGL + Glide + Direct3D + 2D DDraw)
+open=INSTALL_3D_DRIVERS.BAT

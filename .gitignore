@@ -1,6 +1,8 @@
-# macOS / OS metadata
+# macOS / OS / Python metadata
 .DS_Store
 ._*
+__pycache__/
+*.pyc
 
 # Build outputs & UEFI intermediates
 build/
@@ -23,6 +25,10 @@ compute-stick-uefi/quibble_standalone_installer/payload/drivers_ia32/
 compute-stick-vtx-xp/build/test_chipset_host
 compute-stick-vtx-xp/usb_stage/EFI/
 compute-stick-linux-kvm-xp/.work_alpine/
+compute-stick-linux-kvm-xp-3d/.work_*/
+compute-stick-linux-kvm-xp-3d/.cache_*/
+compute-stick-linux-kvm-xp-3d/src/win32_tests/*.exe
+compute-stick-linux-kvm-xp-3d/tools/xpget/xpget.exe
 *.sqfs
 
 # Bootstrapped third-party source trees for Quibble (fetched by quibble/bootstrap_deps.sh)
@@ -43,3 +49,4 @@ compute-stick-uefi/quibble/mingw-sysroot/
 compute-stick-uefi/dumps/
 compute-stick-uefi/stick_dump_*.tar.gz
 !compute-stick-uefi/drivers_x64/**
+!compute-stick-linux-kvm-xp-3d/drivers_xp/**

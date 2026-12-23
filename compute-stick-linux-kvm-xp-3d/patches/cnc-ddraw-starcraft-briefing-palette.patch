@@ -1,0 +1,79 @@
+diff --git a/inc/dd.h b/inc/dd.h
+index fe175f7..cf0957a 100644
+--- a/inc/dd.h
++++ b/inc/dd.h
+@@ -97,6 +97,7 @@ typedef struct CNCDDRAW
+     DWORD width;
+     DWORD height;
+     DWORD bpp;
++    DWORD cooplevel;
+     
+     DEVMODE mode;
+     struct IDirectDrawSurfaceImpl* primary;
+diff --git a/src/dd.c b/src/dd.c
+index e69063a..872ad91 100644
+--- a/src/dd.c
++++ b/src/dd.c
+@@ -1369,6 +1369,7 @@ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFl
+ HRESULT dd_SetCooperativeLevel(HWND hwnd, DWORD dwFlags)
+ {
+     dbg_dump_scl_flags(dwFlags);
++    g_ddraw.cooplevel = dwFlags;
+ 
+     if (!hwnd)
+     {
+diff --git a/src/winapi_hooks.c b/src/winapi_hooks.c
+index fc6fdbd..f306abc 100644
+--- a/src/winapi_hooks.c
++++ b/src/winapi_hooks.c
+@@ -1541,6 +1541,7 @@ HPALETTE WINAPI fake_SelectPalette(HDC hdc, HPALETTE hPal, BOOL bForceBkgd)
+ 
+     if (g_ddraw.ref && 
+         g_ddraw.bpp == 8 && 
++        (!(g_ddraw.cooplevel & DDSCL_EXCLUSIVE) || g_ddraw.bnet_active) &&
+         ((g_ddraw.hwnd && WindowFromDC(hdc) == g_ddraw.hwnd) || WindowFromDC(hdc) == GetDesktopWindow()))
+     {
+         TRACE_EXT("     Display DC\n");
+@@ -1562,23 +1563,34 @@ UINT WINAPI fake_RealizePalette(HDC hdc)
+ 
+     if (g_ddraw.ref &&
+         g_ddraw.bpp == 8 &&
++        (!(g_ddraw.cooplevel & DDSCL_EXCLUSIVE) || g_ddraw.bnet_active) &&
+         ((g_ddraw.hwnd && WindowFromDC(hdc) == g_ddraw.hwnd) || WindowFromDC(hdc) == GetDesktopWindow()))
+     {
+         TRACE_EXT("     Display DC\n");
+ 
+         if (g_ddraw.primary && g_ddraw.primary->palette)
+         {
+-            if (g_ddraw.primary->selected_pal_count != 256)
++            BOOL has_nonzero_rgb = FALSE;
++            for (UINT i = 0; i < g_ddraw.primary->selected_pal_count; i++)
+             {
+-                TRACE_EXT("     selected_pal_count = %u\n", g_ddraw.primary->selected_pal_count);
++                if (g_ddraw.primary->selected_pal[i].peRed ||
++                    g_ddraw.primary->selected_pal[i].peGreen ||
++                    g_ddraw.primary->selected_pal[i].peBlue)
++                {
++                    has_nonzero_rgb = TRUE;
++                    break;
++                }
+             }
+ 
+-            ddp_SetEntries(
+-                g_ddraw.primary->palette, 
+-                DDPCAPS_REFRESH_CHANGED_ONLY,
+-                0, 
+-                g_ddraw.primary->selected_pal_count,
+-                g_ddraw.primary->selected_pal);
++            if (has_nonzero_rgb)
++            {
++                ddp_SetEntries(
++                    g_ddraw.primary->palette, 
++                    DDPCAPS_REFRESH_CHANGED_ONLY,
++                    0, 
++                    g_ddraw.primary->selected_pal_count,
++                    g_ddraw.primary->selected_pal);
++            }
+ 
+             return g_ddraw.primary->selected_pal_count;
+         }

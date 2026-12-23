@@ -1,0 +1,34 @@
+# ============================================================================
+# Intel Compute Stick — XpLinux-3D Appliance Configuration (\wifi.txt)
+# ============================================================================
+# Edit SSID and PSK below on any computer (Mac / Windows / Linux) to connect
+# the Compute Stick's onboard Realtek RTL8723BS Wi-Fi automatically at boot!
+# Windows XP receives internet automatically through its virtual RTL8139 NIC.
+
+SSID=
+PSK=
+
+# Guest RAM in MiB:
+#   512 MiB default on 1 GB RAM Compute Stick leaves ~255 MiB physical RAM
+#   free for Intel Gen7 Mesa Crocus 3D OpenGL/Glide textures + disk cache
+#   (backed by 768 MiB zstd zram0 + 512 MiB overflow swapfile + 2 MiB EPT THP).
+RAM_MB=512
+
+# Mouse input mode for KVM:
+#   MOUSE=tablet  -> 1:1 Absolute USB HID Tablet (Ctrl+Alt+M toggles PS/2 live for 3D FPS games!)
+#   MOUSE=ps2     -> Relative PS/2 Mouse from boot (ideal for dedicated 3D FPS mouselook)
+MOUSE=tablet
+
+# Display & 3D acceleration mode:
+#   SAFE_VIDEO=0  -> Direct SDL2 KMSDRM + Mesa Crocus OpenGL 3.3 + qemu-3dfx (OpenGL/Glide/WineD3D)
+#   SAFE_VIDEO=1  -> Safe 2D /dev/fb0 framebuffer viewer fallback (disables i915 KMSDRM)
+SAFE_VIDEO=0
+
+# Linux HDMI / KMS output resolution (also changeable live in Ctrl+Alt+F12 -> [R]):
+#   VIDEO_MODE=auto      -> Monitor's native preferred EDID mode (e.g. 1920x1080)
+#   VIDEO_MODE=1280x720  -> Match 720p Windows XP / 3D games (1:1 crisp hardware scaling + >2x faster GPU fillrate!)
+#   VIDEO_MODE=1920x1080 -> Explicit 1080p Full HD output
+VIDEO_MODE=auto
+
+# Root SSH password for hypervisor shell (ssh root@<IP>, or press Ctrl+Alt+F10 locally)
+SSH_PASS=xp

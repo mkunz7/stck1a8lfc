@@ -7,7 +7,7 @@ Out of the box, the `STCK1A8LFC` firmware locks out **both** modern 64-bit Windo
 * Its **`Ubuntu 14.04 64-bit` BIOS mode** runs 64-bit X64 UEFI (`BOOTX64.EFI`) with no CSM, no legacy `INT 10h`/`INT 13h`, and Linux-only PCI/ACPI strapping that breaks 64-bit Windows ACPI, PMIC, graphics, audio, and SDIO Wi-Fi.
 * Its **`8 MiB` `1.8V` onboard SPI flash is hardware write-locked** (`BCR` `BLE`/`SMM_BWP`, `FLOCKDN`, RSA-2048 capsule checks, and Intel `TXE`), requiring physical teardown and an external `1.8V` hardware SPI clip to re-flash—see **[`COREBOOT_AND_LOCKED_SPI_FLASH.md`](./COREBOOT_AND_LOCKED_SPI_FLASH.md)** for our deep dive on the SPI locks, `coreboot`'s native Bay Trail DRAM initialization breakthrough, TianoCore EDK II's `Vlv2TbltDevicePkg`, and why we chose pure software UEFI/VT-x solutions instead.
 
-This repository contains four complete project suites solving modern 64-bit Windows, legacy 32-bit Windows XP (via both a 423 KB bare-metal UEFI VT-x hypervisor and a 19 MB EFI-stub Micro-Linux + KVM appliance), and ultra-low-RAM 64-bit Linux + KVM hosting on the `STCK1A8LFC`:
+This repository contains five complete project suites solving modern 64-bit Windows, legacy 32-bit Windows XP (via a 423 KB bare-metal UEFI VT-x hypervisor, a 19 MB 2D EFI-stub Micro-Linux + KVM appliance, and a hardware-3D-accelerated `qemu-3dfx` + Mesa `crocus` KMSDRM appliance with an `8 GB` internal eMMC installer), and ultra-low-RAM 64-bit Linux + KVM hosting on the `STCK1A8LFC`:
 
 shoutout to https://www.youtube.com/watch?v=nUm3HTjwedM
 ---
@@ -45,13 +45,25 @@ Turns a single **Unified EFI-Stub Linux kernel (`\EFI\LINUX\XPLINUX.EFI`)** and 
 * **`768 MB` XP Guest RAM on a `1 GB` Stick:** Combines `0 MB`-copy SquashFS + `768 MB zstd zram0` (`p=100`) + async `512 MB \xpswap.bin` (`p=10`) + KSM, rendered directly onto `/dev/fb0` by a custom **66 KB static C console (`src/xp_fb_viewer.c`)** with an instant `F10` local root shell (`tty2`) and Dropbear SSH.
 
 ```bash
-# Build both Windows XP hypervisor projects (XpVtx + XpLinux + Dual-Boot Selector):
+# Build both 2D Windows XP hypervisor projects (XpVtx + XpLinux + Dual-Boot Selector):
 ./build_xp_projects.sh --docker   # or --local / --remote root@<linux-ip> / --efi-only
 ```
 
 ---
 
-### 4. [`custom-linux-images/`](./custom-linux-images/README.md) — Ultra-Lightweight Dual-Arch UEFI (`IA32` + `X64`) 64-Bit Linux + FLWM + QEMU/KVM Distros
+### 4. [`compute-stick-linux-kvm-xp-3d/`](./compute-stick-linux-kvm-xp-3d/README.md) — `XpLinux-3D`: Hardware 3D-Accelerated (`qemu-3dfx` + Mesa `crocus`) Windows XP SP3 Appliance & `8 GB` eMMC Installer
+Upgrades `XpLinux` with **full Intel Gen7 hardware 3D & 2D acceleration** (OpenGL 1.x–4.2, 3Dfx Glide 1/2/3, 3D DirectX 7/8/9 via LGPL `WineD3D 1.8.7`, and 256-color 2D DirectDraw via patched `cnc-ddraw v7.1.0.0+xp3d`), **prebuilt Windows XP SP3 guest drivers in [`drivers_xp/`](./compute-stick-linux-kvm-xp-3d/drivers_xp/README.md)**, a complete engineering fix log in **[`3dfixes.md`](./compute-stick-linux-kvm-xp-3d/3dfixes.md)**, and a **one-click / boot-menu installer (`install-to-emmc`)** that installs the standalone appliance + `winxp.img` onto the Compute Stick's soldered **`8 GB` internal eMMC (`/dev/mmcblk0`)**:
+* **Zero-X11 / Zero-Wayland `SDL2 KMSDRM` + Mesa `crocus` Pipeline:** Patches **QEMU `9.2.2`** with [`kjliew/qemu-3dfx`](https://github.com/kjliew/qemu-3dfx) (`mesapt` + `glidept`) switched to X11-free `mglcntx_sdlgl.c` + a custom pure-SDL2 **OpenGLide (`libglide2x.so`)** bridge (`src/openglide_sdl2_qemu.cpp`) + `libxp3d_kms_fix.so` + an automatic `xp3d_unfreeze.exe` guest watchdog, rendering 2D desktop and 3D games directly onto `/dev/dri/card0` (`i915` GBM/EGL) with live `Ctrl+Alt+M` USB-Tablet/PS/2 FPS mouselook toggling and `Ctrl+Alt+F12` Wi-Fi/Display/Mouse setup.
+* **Prebuilt XP Guest Driver Suite ([`drivers_xp/`](./compute-stick-linux-kvm-xp-3d/drivers_xp/README.md)) & Deterministic USB/eMMC Dual-UEFI Boot:** Ships ready-to-use `opengl32.dll`, `xp3d_unfreeze.exe`, `glide*.dll`, `fxptl.sys`, `WineD3D 1.8.7`, patched `cnc-ddraw` (*StarCraft* briefing palette fix), and `.BAT` per-game installers (`python3 scripts/pack_xp_drivers_iso.py` packs `build/xp_3dfx_drivers.iso` in `<1s`), while `install-to-emmc` creates a `256 MiB` dual-arch (`BOOTX64.EFI` + `EFI/ubuntu/shimx64.efi` + `BOOTIA32.EFI`) FAT32 ESP and `~7.0 GiB` `exFAT` data volume with strict `PARTUUID`/`UUID` boot-device isolation between USB and `/dev/mmcblk0`.
+
+```bash
+cd compute-stick-linux-kvm-xp-3d
+./build_all.sh                    # Supports --qemu-vm (zero-root macOS/Linux), --docker, --local, --remote
+```
+
+---
+
+### 5. [`custom-linux-images/`](./custom-linux-images/README.md) — Ultra-Lightweight Dual-Arch UEFI (`IA32` + `X64`) 64-Bit Linux + FLWM + QEMU/KVM Distros
 Three reproducible, zero-root image builders (`macOS` & `Linux`) tailored for the `1 GB` RAM Compute Stick—booting natively in **both** `Windows 32-bit` (`BOOTIA32.EFI` via `CONFIG_EFI_MIXED=y`) and `Ubuntu 64-bit` (`BOOTX64.EFI`) BIOS modes with `RTL8723BS` SDIO Wi-Fi, Bay Trail HDMI LPE Audio, `install-to-emmc`, `transparent_hugepage=madvise` 2 MiB EPT pages, and pre-configured `QEMU 11.1 + KVM` (`start-vm`):
 * **[`tinycore-flwm-stick/`](./custom-linux-images/tinycore-flwm-stick/README.md):** Tiny CorePure64 17.1 (`Xfbdev` + `FLWM`) — **`51–80 MiB` idle RAM at desktop** (`856–885 MiB` free for VMs).
 * **[`alpine-slim-flwm-stick/`](./custom-linux-images/alpine-slim-flwm-stick/README.md):** Alpine 3.25 (`mdevd` + `FLWM` + on-demand `enable-3d` / `disable-3d` OpenGL toggle) — **`109–113 MiB` idle RAM at desktop**.

@@ -24,10 +24,10 @@ It boots a **64-bit Linux kernel + 64-bit KVM hypervisor** seamlessly from **bot
 
 ```mermaid
 flowchart LR
-    BIOS32["32-bit IA32 UEFI BIOS\n(Windows 8.1/10 Mode)"] --> GRUB32["BOOTIA32.EFI\n(Standalone i386-efi GRUB2\non 128 MiB FAT32 ESP)"]
-    BIOS64["64-bit X64 UEFI BIOS\n(Ubuntu 14.04 Mode)"] --> GRUB64["BOOTX64.EFI & EFI/ubuntu/shimx64.efi\n(Standalone x86_64-efi GRUB2\non 128 MiB FAT32 ESP)"]
+    BIOS32["32-bit IA32 UEFI BIOS\n(Windows 8.1/10 Mode)"] --> GRUB32["BOOTIA32.EFI\n(Standalone i386-efi GRUB2\non 200 MiB FAT32 ESP)"]
+    BIOS64["64-bit X64 UEFI BIOS\n(Ubuntu 14.04 Mode)"] --> GRUB64["BOOTX64.EFI & EFI/ubuntu/shimx64.efi\n(Standalone x86_64-efi GRUB2\non 200 MiB FAT32 ESP)"]
     GRUB32 -->|"FAT32 ESP Direct Load +\nEFI Handover (CONFIG_EFI_MIXED=y)"| KERN["64-bit Linux 7.3-lts Kernel\nintel_idle.max_cstate=1\ntransparent_hugepage=madvise"]
-    GRUB64 -->|"Chainloads ALPINE64.EFI\n(systemd-stub Unified Kernel Image)"| KERN
+    GRUB64 -->|"FAT32 ESP Direct RAM Preload\n(vmlinuz-legacy + initramfs-lts)"| KERN
     KERN --> HOST["Alpine-Slim User Space (14.5 MiB AnonPages)\nmdevd + libudev-zero | 2D KMS Xorg | FLWM + st"]
     KERN --> KVM["/dev/kvm (kvm_intel VT-x + 2 MiB EPT Huge Pages)\nQEMU 11.1.4 + SDL2/Curses UI + OVMF UEFI"]
 ```
@@ -37,9 +37,10 @@ The `STCK1A8LFC` BIOS (`FCBYT10H.86A`) contains two mutually exclusive 2015 AMI 
 - **`Windows 8.1 / 10 32-bit` mode:** Runs pure 32-bit IA32 UEFI firmware that only searches `\EFI\BOOT\BOOTIA32.EFI`.
 - **`Ubuntu 14.04 LTS 64-bit` mode:** Searches `\EFI\ubuntu\shimx64.efi` / `\EFI\BOOT\BOOTX64.EFI`, where AMI Aptio's UEFI `BlockIo` + GRUB `2.16` `EFI_LOAD_FILE2_PROTOCOL` cross-partition `ext2.mod` callbacks can drop `initramfs-lts`.
 
-During build, `provision_slim.sh` creates a **128 MiB FAT32 ESP (`ALPINE_EFI`)** so GRUB never reads `ext4` Partition 2 during firmware boot:
-- **64-bit UEFI (`BOOTX64.EFI` / `EFI/ubuntu/*`):** Chainloads **`\EFI\ALPINE\ALPINE64.EFI`**, a `ukify` + `systemd-efistub` **Unified Kernel Image (UKI)** embedding both `vmlinuz-lts` and `initramfs-lts` into a single signed-layout PE binary (without a static `.cmdline` section, so GRUB menu entries pass per-entry kernel arguments via UEFI `LoadOptions` while `systemd-stub` serves `.initrd` straight from RAM with zero disk/ext4 I/O). A 4th GRUB entry (`Direct RAM Preload Fallback`) also boots `/boot/vmlinuz-legacy` + `/boot/initramfs-lts` from the FAT32 ESP with `MajorImageVersion=0` (`initrd_use_loadfile2=0`).
+During build, `provision_slim.sh` creates a **200 MiB FAT32 ESP (`ALPINE_EFI`)** so GRUB never reads `ext4` Partition 2 during firmware boot, and `flash_alpine_slim_usb.sh` automatically relocates the backup GPT header to the physical end of the USB stick after flashing:
+- **64-bit UEFI (`BOOTX64.EFI` / `EFI/ubuntu/*`):** Boots `/boot/vmlinuz-legacy` (`MajorImageVersion=0` so GRUB sets `initrd_use_loadfile2=0`) + `/boot/initramfs-lts` directly from the FAT32 ESP via classic pre-`ExitBootServices` RAM preload — avoiding both AMI Aptio's broken `EFI_LOAD_FILE2_PROTOCOL` and GRUB-to-UKI `chainloader` hangs. A standalone `ukify` Unified Kernel Image (`\EFI\ALPINE\ALPINE64.EFI` with baked-in `.cmdline`) is also included as GRUB fallback entry #4 and for direct UEFI Shell boot.
 - **32-bit UEFI (`BOOTIA32.EFI`):** Patches GRUB `2.16`'s `i386-efi/linux.mod` `PE32+` fallback `grub_errno` quirk and loads `/boot/vmlinuz-lts` + `/boot/initramfs-lts` directly from the FAT32 ESP via `CONFIG_EFI_MIXED=y`, transitioning the Atom `Z3735F` into 64-bit long mode cleanly.
+- **Bay Trail EHCI USB & `r8723bs` Kernel Stability:** Passes `usbdelay=10` and explicit Bay Trail EHCI/xHCI/role-switch/UAS/SDHCI modules to Alpine's `nlplug-findfs` so slow USB 2.0 flash drives never time out, and binary-patches upstream staging `r8723bs.ko.gz` (`GetDeltaSwingTable_8723B`) so `RTW_CMD_THREAD` never dereferences a `NULL` `pForcedDataRate` pointer while Wi-Fi is idle.
 
 ### 2. Five Targeted RAM & Storage Optimizations
 1. **Toggleable 2D / 3D Graphics (`enable-3d` / `disable-3d`):**

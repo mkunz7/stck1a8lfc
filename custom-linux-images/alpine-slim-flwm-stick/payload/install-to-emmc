@@ -35,8 +35,8 @@ lsblk "$TARGET_DISK" || true
 echo ""
 echo "WARNING: ALL existing data on $TARGET_DISK will be PERMANENTLY ERASED!"
 echo "Layout:"
-echo "  - ${TARGET_DISK}p1 : 128 MiB FAT32 Dual-Arch UEFI ESP (64-bit UKI + 32-bit EFI)"
-echo "  - ${TARGET_DISK}p2 : Remaining (~7.00 GiB) ext4 Alpine-Slim Root (~620 MiB used!)"
+echo "  - ${TARGET_DISK}p1 : 200 MiB FAT32 Dual-Arch UEFI ESP (64-bit X64 + 32-bit IA32)"
+echo "  - ${TARGET_DISK}p2 : Remaining (~6.9 GiB) ext4 Alpine-Slim Root (~620 MiB used!)"
 echo "  - Swap             : 512 MiB zstd zram in RAM (protects eMMC wear)"
 echo ""
 
@@ -52,14 +52,17 @@ fi
 echo "[1/6] Unmounting any active partitions on $TARGET_DISK..."
 for p in "${TARGET_DISK}"p* "${TARGET_DISK}"[0-9]*; do
     [ -b "$p" ] || continue
+    case "$p" in
+        *boot*|*rpmb*) continue ;;
+    esac
     swapoff "$p" 2>/dev/null || true
     umount -f "$p" 2>/dev/null || true
 done
 
-echo "[2/6] Partitioning $TARGET_DISK (GPT: 128 MiB ESP + ext4 root)..."
+echo "[2/6] Partitioning $TARGET_DISK (GPT: 200 MiB ESP + ext4 root)..."
 wipefs -a "$TARGET_DISK" 2>/dev/null || true
 sgdisk --zap-all "$TARGET_DISK"
-sgdisk -n 1:2048:+128M -t 1:EF00 -c 1:"ALPINE_ESP" "$TARGET_DISK"
+sgdisk -n 1:2048:+200M -t 1:EF00 -c 1:"ALPINE_ESP" "$TARGET_DISK"
 sgdisk -n 2:0:0        -t 2:8300 -c 2:"ALPINE_ROOT" "$TARGET_DISK"
 partprobe "$TARGET_DISK" 2>/dev/null || partx -u "$TARGET_DISK" 2>/dev/null || mdev -s 2>/dev/null || true
 sleep 2
@@ -70,8 +73,8 @@ case "$TARGET_DISK" in
 esac
 
 echo "[3/6] Formatting $P1 (FAT32) and $P2 (ext4)..."
-mkfs.vfat -F 32 -n EMMC_EFI "$P1"
-mkfs.ext4 -F -L EMMC_ROOT -O ^metadata_csum_seed "$P2"
+mkfs.vfat -F 32 -s 4 -n EMMC_EFI "$P1"
+mkfs.ext4 -F -L ALPINE_ROOT -O ^metadata_csum_seed "$P2"
 
 EFI_UUID="$(blkid -s UUID -o value "$P1")"
 ROOT_UUID="$(blkid -s UUID -o value "$P2")"
@@ -83,15 +86,18 @@ mkdir -p "$MNT/boot/efi"
 mount -t vfat "$P1" "$MNT/boot/efi"
 
 echo "[4/6] Copying Alpine-Slim + FLWM root filesystem to eMMC..."
-tar -C / --one-file-system --exclude=./tmp/* --exclude=./mnt/* --exclude=./Lost+found -cf - . | tar -C "$MNT" -xpf -
+tar -C / --one-file-system --exclude=./tmp/* --exclude=./mnt/* --exclude=./lost+found --exclude=./Lost+found -cf - . | tar -C "$MNT" -xpf -
 mkdir -p "$MNT/dev" "$MNT/proc" "$MNT/sys" "$MNT/tmp" "$MNT/run" "$MNT/mnt" "$MNT/media"
 chmod 1777 "$MNT/tmp"
 
-echo "[5/6] Installing Dual-Architecture UEFI Bootloaders (32-bit IA32 + 64-bit X64 UKI)..."
+echo "[5/6] Installing Dual-Architecture UEFI Bootloaders (64-bit X64 + 32-bit IA32)..."
 cp -a /boot/efi/* "$MNT/boot/efi/"
 mkdir -p "$MNT/boot/efi/boot"
-[ -f "$MNT/boot/efi/boot/vmlinuz-lts" ]   || cp /boot/vmlinuz-lts "$MNT/boot/efi/boot/vmlinuz-lts"
-[ -f "$MNT/boot/efi/boot/initramfs-lts" ] || cp /boot/initramfs-lts "$MNT/boot/efi/boot/initramfs-lts"
+[ -f "$MNT/boot/efi/boot/vmlinuz-lts" ]    || cp /boot/vmlinuz-lts "$MNT/boot/efi/boot/vmlinuz-lts"
+[ -f "$MNT/boot/efi/boot/initramfs-lts" ]  || cp /boot/initramfs-lts "$MNT/boot/efi/boot/initramfs-lts"
+if [ ! -f "$MNT/boot/efi/boot/vmlinuz-legacy" ]; then
+    cp "$MNT/boot/efi/boot/vmlinuz-lts" "$MNT/boot/efi/boot/vmlinuz-legacy"
+fi
 
 cat > "$MNT/etc/fstab" <<EOF
 UUID=$ROOT_UUID  /          ext4  rw,noatime,commit=30,errors=remount-ro  0 1

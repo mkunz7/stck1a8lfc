@@ -2,9 +2,10 @@
 # Assembles the ultra-low-RAM Alpine-Slim 3.25 + FLWM dual-UEFI disk image for STCK1A8LFC
 # - No Mesa/LLVM at boot (toggleable anytime via 'doas enable-3d' / 'doas disable-3d')
 # - No NetworkManager / dbus / seatd (on-demand 'doas connect-wifi' via wpa_supplicant + udhcpc)
-# - mdevd + libudev-zero instead of eudev daemon
+# - mdevd + libudev-zero instead of eudev daemon (with /dev/dri/* root:video 0660 rules)
+# - Patches upstream staging r8723bs.ko.gz NULL pForcedDataRate crash when wlan0 is idle
 # - st (Suckless Terminal) + xfe + dillo (0 RAM until opened)
-# - Slim ~5 MiB initramfs-lts + targeted STCK1A8LFC firmware + transparent_hugepage=madvise + /dev/kvm ready
+# - 200 MiB FAT32 Dual-UEFI ESP (vmlinuz-legacy RAM preload + BOOTIA32.EFI + standalone ALPINE64.EFI UKI)
 set -eux
 
 DISK="/dev/vda"
@@ -17,14 +18,14 @@ EOF
 apk update
 apk add --no-cache sgdisk dosfstools e2fsprogs e2fsprogs-extra util-linux blkid tar gzip python3 systemd-efistub ukify
 
-echo "=== [1/8] Partitioning $DISK (GPT: 128 MiB Dual-UEFI ESP + ext4 Root) ==="
+echo "=== [1/8] Partitioning $DISK (GPT: 200 MiB Dual-UEFI ESP + ext4 Root) ==="
 sgdisk --zap-all "$DISK"
-sgdisk -n 1:2048:+128M -t 1:EF00 -c 1:"ALPINE_ESP" "$DISK"
+sgdisk -n 1:2048:+200M -t 1:EF00 -c 1:"ALPINE_ESP" "$DISK"
 sgdisk -n 2:0:0        -t 2:8300 -c 2:"ALPINE_ROOT" "$DISK"
 mdev -s
 sleep 1
 
-mkfs.vfat -F 32 -n ALPINE_EFI "${DISK}1"
+mkfs.vfat -F 32 -s 4 -n ALPINE_EFI "${DISK}1"
 mkfs.ext4 -F -L ALPINE_ROOT -O ^metadata_csum_seed "${DISK}2"
 
 EFI_UUID="$(blkid -s UUID -o value "${DISK}1")"
@@ -60,6 +61,11 @@ apk --root /mnt/target --initdb --keys-dir /etc/apk/keys add --no-cache \
     lsblk \
     blkid \
     doas \
+    sudo \
+    dropbear \
+    dropbear-openrc \
+    dropbear-ssh \
+    dropbear-scp \
     zram-init \
     wpa_supplicant \
     iw \
@@ -89,17 +95,58 @@ apk --root /mnt/target --initdb --keys-dir /etc/apk/keys add --no-cache \
     qemu-hw-usb-host \
     ovmf
 
-echo "=== [3/8] Extracting ONLY exact STCK1A8LFC firmware blobs (<250 KB vs 550 MB) ==="
+echo "=== [3/8] Extracting ONLY exact STCK1A8LFC firmware blobs (<250 KB vs 550 MB) & patching r8723bs ==="
 mkdir -p /tmp/fw_pkgs /tmp/fw_unpack /mnt/target/lib/firmware/rtlwifi /mnt/target/lib/firmware/rtl_bt /mnt/target/lib/firmware/rtl_nic
 (cd /tmp/fw_pkgs && apk fetch linux-firmware-rtlwifi linux-firmware-rtl_bt linux-firmware-rtl_nic)
 for a in /tmp/fw_pkgs/*.apk; do
     tar -xzf "$a" -C /tmp/fw_unpack 2>/dev/null || true
 done
-cp -a /tmp/fw_unpack/lib/firmware/rtlwifi/rtl8723bs* /mnt/target/lib/firmware/rtlwifi/ 2>/dev/null || true
-cp -a /tmp/fw_unpack/lib/firmware/rtl_bt/rtl8723bs*  /mnt/target/lib/firmware/rtl_bt/  2>/dev/null || true
-cp -a /tmp/fw_unpack/lib/firmware/rtl_nic/rtl8153*   /mnt/target/lib/firmware/rtl_nic/ 2>/dev/null || true
+cp -L /tmp/fw_unpack/lib/firmware/rtlwifi/rtl8723bs* /mnt/target/lib/firmware/rtlwifi/ 2>/dev/null || true
+cp -L /tmp/fw_unpack/lib/firmware/rtl_bt/rtl8723bs*  /mnt/target/lib/firmware/rtl_bt/  2>/dev/null || true
+cp -L /tmp/fw_unpack/lib/firmware/rtl_nic/rtl8153*   /mnt/target/lib/firmware/rtl_nic/ 2>/dev/null || true
 rm -rf /tmp/fw_pkgs /tmp/fw_unpack
 ls -lh /mnt/target/lib/firmware/rtlwifi/ /mnt/target/lib/firmware/rtl_bt/ /mnt/target/lib/firmware/rtl_nic/
+
+# Patch upstream staging r8723bs.ko(.gz) NULL-pointer dereference in GetDeltaSwingTable_8723B
+# (On Alpine-Slim, wlan0 stays down until 'doas connect-wifi' runs, so pDM_Odm->pForcedDataRate
+# remains NULL while RTW_CMD_THREAD thermal watchdog runs every 2s — causing a fatal kernel Oops!)
+KVER_HOST="$(ls /mnt/target/lib/modules | head -n1)"
+python3 - "/mnt/target/lib/modules/$KVER_HOST" <<'PYEOF'
+import glob, gzip, os, struct, sys
+
+mod_root = sys.argv[1]
+matches = glob.glob(os.path.join(mod_root, "kernel/drivers/staging/rtl8723bs/r8723bs.ko*"))
+assert len(matches) == 1, f"Expected r8723bs.ko(.gz) under {mod_root}, found {matches}"
+ko_path = matches[0]
+is_gz = ko_path.endswith(".gz")
+raw = gzip.open(ko_path, "rb").read() if is_gz else open(ko_path, "rb").read()
+
+prefix    = bytes.fromhex("488b80c84300000fb6401083e8013c0d775f")
+old_deref = bytes.fromhex("488b87000100000fb700")
+new_safe  = bytes.fromhex("31c00f1f840000000000")
+needle    = prefix + old_deref
+
+cnt = raw.count(needle)
+assert cnt == 1, f"Expected 1 GetDeltaSwingTable_8723B pattern in {ko_path}, found {cnt}"
+raw = raw.replace(needle, prefix + new_safe, 1)
+
+# Strip stale PKCS#7 appended signature trailer (~Module signature appended~\n) so CONFIG_MODULE_SIG=y
+# (with CONFIG_MODULE_SIG_FORCE unset) loads the patched module cleanly without -EKEYREJECTED.
+sig_magic = b"~Module signature appended~\n"
+if raw.endswith(sig_magic):
+    msig = raw[-(len(sig_magic) + 12):-len(sig_magic)]
+    _, _, _, signer_len, key_id_len, _, _, _, sig_len = struct.unpack(">BBBBBBBBI", msig)
+    trailer_len = signer_len + key_id_len + sig_len + 12 + len(sig_magic)
+    raw = raw[:-trailer_len]
+
+if is_gz:
+    with open(ko_path, "wb") as f_out:
+        with gzip.GzipFile(filename="r8723bs.ko", mode="wb", fileobj=f_out, compresslevel=9, mtime=0) as gz_out:
+            gz_out.write(raw)
+else:
+    open(ko_path, "wb").write(raw)
+print(f"[*] Patched {ko_path} GetDeltaSwingTable_8723B NULL deref & stripped stale PKCS#7 signature")
+PYEOF
 
 echo "=== [4/8] Installing 32-bit IA32 GRUB EFI modules alongside 64-bit X64 GRUB EFI ==="
 mkdir -p /tmp/ia32_grub
@@ -131,6 +178,20 @@ install -m 0755 "$SEED/connect-wifi"    /mnt/target/usr/local/bin/connect-wifi
 install -m 0755 "$SEED/stick-welcome"   /mnt/target/usr/local/bin/stick-welcome
 install -m 0755 "$SEED/start-vm"        /mnt/target/usr/local/bin/start-vm
 
+cat > /mnt/target/usr/local/bin/chromium <<'EOF'
+#!/bin/sh
+if [ ! -x /usr/bin/chromium ]; then
+    echo "Chromium is not installed. Run: sudo apk add chromium" >&2
+    exit 1
+fi
+EXTRA_FLAGS="--no-sandbox"
+if [ -f /etc/X11/xorg.conf.d/10-2d-slim.conf ]; then
+    EXTRA_FLAGS="$EXTRA_FLAGS --disable-gpu"
+fi
+exec /usr/bin/chromium $EXTRA_FLAGS "$@"
+EOF
+chmod 0755 /mnt/target/usr/local/bin/chromium
+
 cat > /mnt/target/usr/local/sbin/disable-3d <<'EOF'
 #!/bin/sh
 exec /usr/local/sbin/enable-3d --off "$@"
@@ -151,6 +212,24 @@ allowed_users=anybody
 needs_root_rights=yes
 EOF
 
+# Ensure mdevd sets root:video 0660 on /dev/dri/* and root:input 0660 on /dev/input/*
+if ! grep -q "dri/card" /mnt/target/etc/mdev.conf 2>/dev/null; then
+    cat >> /mnt/target/etc/mdev.conf <<'EOF'
+
+# DRM/KMS, input, & wired Ethernet hotplug rules
+card([0-9]+)	root:video 0660 =dri/
+renderD([0-9]+)	root:video 0660 =dri/
+controlD([0-9]+)	root:video 0660 =dri/
+dri/.*		root:video 0660
+fb([0-9]+)	root:video 0660
+event([0-9]+)	root:input 0660 =input/
+mice		root:input 0660 =input/
+mouse([0-9]+)	root:input 0660 =input/
+eth[0-9]+	root:root 0660 */usr/local/sbin/wired-hotplug
+en[a-z0-9]+	root:root 0660 */usr/local/sbin/wired-hotplug
+EOF
+fi
+
 # Note: no tmpfs on /tmp so Shmem stays near 0 MiB!
 cat > /mnt/target/etc/fstab <<EOF
 UUID=$ROOT_UUID  /          ext4  rw,noatime,commit=30,errors=remount-ro  0 1
@@ -166,7 +245,36 @@ EOF
 cat > /mnt/target/etc/network/interfaces <<'EOF'
 auto lo
 iface lo inet loopback
+
+auto eth0
+iface eth0 inet dhcp
 EOF
+
+cat > /mnt/target/usr/local/sbin/wired-hotplug <<'EOF'
+#!/bin/sh
+IF="${1:-${MDEV:-}}"
+[ -n "$IF" ] || exit 0
+case "$IF" in
+    lo|wlan*|wlp*|sit*|tun*|tap*|virbr*|docker*) exit 0 ;;
+esac
+PIDFILE="/run/udhcpc.${IF}.pid"
+if [ "${ACTION:-add}" = "remove" ]; then
+    if [ -f "$PIDFILE" ]; then
+        kill "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null || true
+        rm -f "$PIDFILE"
+    fi
+    exit 0
+fi
+[ -d "/sys/class/net/$IF" ] || exit 0
+[ ! -d "/sys/class/net/$IF/wireless" ] || exit 0
+[ ! -d "/sys/class/net/$IF/phy80211" ] || exit 0
+ip link set "$IF" up 2>/dev/null || true
+if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+    exit 0
+fi
+udhcpc -b -i "$IF" -p "$PIDFILE" -x hostname:computestick >/dev/null 2>&1 &
+EOF
+chmod 0755 /mnt/target/usr/local/sbin/wired-hotplug
 
 mkdir -p /mnt/target/etc/modules-load.d
 cat > /mnt/target/etc/modules-load.d/computestick.conf <<'EOF'
@@ -192,6 +300,10 @@ if [ -e /dev/kvm ]; then
     chgrp kvm /dev/kvm 2>/dev/null || true
     chmod 0660 /dev/kvm 2>/dev/null || true
 fi
+if [ -d /dev/dri ]; then
+    chgrp -R video /dev/dri 2>/dev/null || true
+    chmod 0660 /dev/dri/card* /dev/dri/renderD* 2>/dev/null || true
+fi
 if ! grep -q zram0 /proc/swaps 2>/dev/null; then
     modprobe zram num_devices=1 2>/dev/null || true
     if [ -b /dev/zram0 ]; then
@@ -200,6 +312,10 @@ if ! grep -q zram0 /proc/swaps 2>/dev/null; then
         mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 2>/dev/null || true
     fi
 fi
+for d in /sys/class/net/eth* /sys/class/net/en*; do
+    [ -e "$d" ] || continue
+    /usr/local/sbin/wired-hotplug "${d##*/}"
+done
 EOF
 chmod 0755 /mnt/target/etc/local.d/computestick-tuning.start
 
@@ -214,7 +330,7 @@ algo0=zstd
 labl0=zram_swap
 EOF
 
-# Slim initramfs-lts with complete Bay Trail USB (incl. role switch & UAS) + eMMC + pinctrl + VirtIO + ext4
+# Slim initramfs-lts with complete Bay Trail USB (EHCI + xHCI + role switch + UAS) + eMMC + pinctrl + VirtIO + ext4
 mkdir -p /mnt/target/etc/mkinitfs/features.d
 cat > /mnt/target/etc/mkinitfs/features.d/computestick.modules <<'EOF'
 kernel/drivers/usb/host/*
@@ -261,9 +377,11 @@ for grp in wheel video audio input kvm netdev plugdev disk tty; do
     addgroup stick "\$grp" 2>/dev/null || true
 done
 
-mkdir -p /etc/doas.d
+mkdir -p /etc/doas.d /etc/sudoers.d
 echo "permit nopass :wheel" > /etc/doas.d/doas.conf
 chmod 0600 /etc/doas.d/doas.conf
+echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/wheel
+chmod 0440 /etc/sudoers.d/wheel
 
 add_svc() {
     if [ -x "/etc/init.d/\$1" ]; then
@@ -286,6 +404,7 @@ add_svc urandom boot
 add_svc zram-init boot
 
 add_svc local default
+add_svc dropbear default
 
 add_svc mount-ro shutdown
 add_svc killprocs shutdown
@@ -307,9 +426,14 @@ sed -i 's|^tty1::respawn:.*|tty1::respawn:/sbin/getty -n -l /usr/local/sbin/auto
 sed -i 's|^tty[3-6]::respawn:|#&|' /etc/inittab
 
 KVER="\$(ls /lib/modules | head -n1)"
+depmod -a "\$KVER"
 mkinitfs "\$KVER"
 
-mkdir -p /boot/efi/EFI/BOOT /boot/efi/EFI/ubuntu /boot/efi/EFI/ALPINE /boot/efi/boot /boot/grub
+mkdir -p /boot/efi/EFI/BOOT/fonts /boot/efi/EFI/ubuntu /boot/efi/EFI/ALPINE /boot/efi/boot /boot/grub/fonts
+if [ -f /usr/share/grub/unicode.pf2 ]; then
+    cp /usr/share/grub/unicode.pf2 /boot/grub/fonts/unicode.pf2
+    cp /usr/share/grub/unicode.pf2 /boot/efi/EFI/BOOT/fonts/unicode.pf2
+fi
 GRUB_MODS="part_gpt part_msdos fat ext2 normal configfile search search_fs_file search_fs_uuid search_label linux chain boot efi_gop all_video gfxterm font echo test ls reboot halt"
 
 grub-mkimage -O x86_64-efi -d /usr/lib/grub/x86_64-efi \
@@ -322,11 +446,10 @@ cp /boot/efi/EFI/BOOT/BOOTX64.EFI /boot/efi/EFI/ubuntu/grubx64.efi
 cp /boot/efi/EFI/BOOT/BOOTX64.EFI /boot/efi/EFI/ubuntu/shimx64.efi
 CHROOT_EOF
 
-echo "=== [6b/8] Staging FAT32 ESP kernel/initramfs, vmlinuz-legacy, and 64-bit UKI (ALPINE64.EFI) ==="
+echo "=== [6b/8] Staging FAT32 ESP kernel/initramfs, vmlinuz-legacy, and standalone ALPINE64.EFI UKI ==="
 set +x
-KVER_HOST="$(ls /mnt/target/lib/modules | head -n1)"
 INITFS_LIST="$(chroot /mnt/target /sbin/mkinitfs -l "$KVER_HOST")"
-for mod in intel-xhci-usb-role-switch uas xhci-pci sdhci-acpi pinctrl-baytrail mmc_block; do
+for mod in ehci-pci intel-xhci-usb-role-switch uas xhci-pci sdhci-acpi pinctrl-baytrail mmc_block; do
     mod_alt="$(printf '%s' "$mod" | tr '-' '_')"
     mod_upper="$(printf '%s' "$mod_alt" | tr 'a-z' 'A-Z')"
     if ! printf '%s\n' "$INITFS_LIST" | grep -qE "($mod|$mod_alt)\.ko" && \
@@ -337,46 +460,42 @@ for mod in intel-xhci-usb-role-switch uas xhci-pci sdhci-acpi pinctrl-baytrail m
     fi
 done
 set -x
-echo "[*] Verified all Bay Trail USB/role-switch/UAS/eMMC/pinctrl drivers in initramfs-lts + vmlinuz-lts"
+echo "[*] Verified all Bay Trail EHCI/xHCI/role-switch/UAS/eMMC/pinctrl drivers in initramfs-lts + vmlinuz-lts"
 
 cp /mnt/target/boot/vmlinuz-lts /mnt/target/boot/efi/boot/vmlinuz-lts
 cp /mnt/target/boot/initramfs-lts /mnt/target/boot/efi/boot/initramfs-lts
 
-# Create /boot/efi/boot/vmlinuz-legacy with PE OptionalHeader.MajorImageVersion zeroed
+# Create /boot/vmlinuz-legacy (and copy to ESP) with PE OptionalHeader.MajorImageVersion zeroed
 # so GRUB 2.16 sets initrd_use_loadfile2=0 and uses direct pre-ExitBootServices RAM preload
 python3 - <<'PYEOF'
 import struct
 
 src = "/mnt/target/boot/vmlinuz-lts"
-dst = "/mnt/target/boot/efi/boot/vmlinuz-legacy"
-buf = bytearray(open(src, "rb").read())
-assert buf[:2] == b"MZ", "Missing MZ header"
-pe_off = struct.unpack_from("<I", buf, 0x3C)[0]
-assert buf[pe_off:pe_off + 4] == b"PE\x00\x00", "Missing PE signature"
-opt_off = pe_off + 24
-magic = struct.unpack_from("<H", buf, opt_off)[0]
-assert magic == 0x20B, f"Unexpected PE OptionalHeader magic: {hex(magic)}"
-maj_img_off = opt_off + 44  # pe_off + 0x44 == OptionalHeader.MajorImageVersion
-old_ver = struct.unpack_from("<H", buf, maj_img_off)[0]
-struct.pack_into("<H", buf, maj_img_off, 0)
-open(dst, "wb").write(buf)
-print(f"[*] Created vmlinuz-legacy (PE offset {hex(pe_off)}, MajorImageVersion {old_ver} -> 0)")
+for dst in ("/mnt/target/boot/vmlinuz-legacy", "/mnt/target/boot/efi/boot/vmlinuz-legacy"):
+    buf = bytearray(open(src, "rb").read())
+    assert buf[:2] == b"MZ", "Missing MZ header"
+    pe_off = struct.unpack_from("<I", buf, 0x3C)[0]
+    assert buf[pe_off:pe_off + 4] == b"PE\x00\x00", "Missing PE signature"
+    opt_off = pe_off + 24
+    magic = struct.unpack_from("<H", buf, opt_off)[0]
+    assert magic == 0x20B, f"Unexpected PE OptionalHeader magic: {hex(magic)}"
+    maj_img_off = opt_off + 44  # pe_off + 0x44 == OptionalHeader.MajorImageVersion
+    old_ver = struct.unpack_from("<H", buf, maj_img_off)[0]
+    struct.pack_into("<H", buf, maj_img_off, 0)
+    open(dst, "wb").write(buf)
+print(f"[*] Created vmlinuz-legacy on ext4 + ESP (PE offset {hex(pe_off)}, MajorImageVersion {old_ver} -> 0)")
 PYEOF
 
-# Build 64-bit Unified Kernel Image without a hardcoded .cmdline section so GRUB chainloader
-# LoadOptions supply each menuentry's exact kernel command line while systemd-stub serves .initrd from RAM
+# Build standalone 64-bit Unified Kernel Image (/EFI/ALPINE/ALPINE64.EFI) WITH baked-in .cmdline
+# (using LABEL=ALPINE_ROOT so it works both as GRUB entry #4 AND directly from UEFI Shell, even after install-to-emmc!)
+UKI_CMDLINE="root=LABEL=ALPINE_ROOT rw rootfstype=ext4 usbdelay=10 rootwait modules=ehci-pci,ehci-hcd,xhci-pci,xhci-hcd,intel-xhci-usb-role-switch,usb-storage,uas,sd-mod,mmc_block,sdhci-acpi,sdhci-pci,ext4 intel_idle.max_cstate=1 transparent_hugepage=madvise i915.fastboot=1"
 ukify build \
     --linux=/mnt/target/boot/vmlinuz-lts \
     --initrd=/mnt/target/boot/initramfs-lts \
+    --cmdline="$UKI_CMDLINE" \
     --efi-arch=x64 \
     --stub=/usr/lib/systemd/boot/efi/linuxx64.efi.stub \
     --output=/mnt/target/boot/efi/EFI/ALPINE/ALPINE64.EFI
-
-objdump -h /mnt/target/boot/efi/EFI/ALPINE/ALPINE64.EFI
-if objdump -h /mnt/target/boot/efi/EFI/ALPINE/ALPINE64.EFI | grep -q '\.cmdline'; then
-    echo "ERROR: ALPINE64.EFI unexpectedly contains a .cmdline section!" >&2
-    exit 1
-fi
 
 /mnt/target/usr/local/sbin/write-grub-cfg "$ROOT_UUID" "$EFI_UUID" \
     /mnt/target/boot/grub/grub.cfg \

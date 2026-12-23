@@ -181,7 +181,7 @@ if [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
     set -- -enable-kvm -cpu host "$@"
 else
     echo "[!] /dev/kvm unavailable; falling back to software TCG emulation."
-    set -- -accel tcg,thread=multi -cpu max "$@"
+    set -- -accel tcg,thread=multi -cpu qemu64,+ssse3,+sse4.1,+sse4.2 "$@"
 fi
 
 # Display selection

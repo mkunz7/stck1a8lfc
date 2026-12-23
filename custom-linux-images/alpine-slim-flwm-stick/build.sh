@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_DIR="${WORK_DIR:-$SCRIPT_DIR/work}"
 OUT_IMG_NAME="alpine-slim-flwm-computestick-x86_64.img"
 OUT_GZ="$SCRIPT_DIR/${OUT_IMG_NAME}.gz"
-RAW_SIZE="${RAW_SIZE:-1364M}"
+RAW_SIZE="${RAW_SIZE:-1440M}"
 ALPINE_MIRROR="${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine/latest-stable}"
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -148,7 +148,7 @@ import os, platform, subprocess, sys, time
 
 work, raw_img = sys.argv[1], sys.argv[2]
 
-accel = ["-accel", "tcg,thread=multi", "-cpu", "max"]
+accel = ["-accel", "tcg,thread=multi", "-cpu", "qemu64,+ssse3,+sse4.1,+sse4.2"]
 if platform.system() == "Linux" and platform.machine() == "x86_64" and os.access("/dev/kvm", os.R_OK | os.W_OK):
     accel = ["-enable-kvm", "-cpu", "host"]
 

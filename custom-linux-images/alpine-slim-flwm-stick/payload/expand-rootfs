@@ -22,10 +22,13 @@ case "$ROOT_DEV" in
         ;;
 esac
 
-echo "[*] Expanding $ROOT_DEV (Disk: $DISK_DEV, Partition #$PART_NUM) to 100%..."
+PART_BN="$(basename "$ROOT_DEV")"
+START_LBA="$(cat "/sys/class/block/${PART_BN}/start")"
+
+echo "[*] Expanding $ROOT_DEV (Disk: $DISK_DEV, Partition #$PART_NUM, Start LBA: $START_LBA) to 100%..."
 sgdisk -e "$DISK_DEV"
-parted -s "$DISK_DEV" resizepart "$PART_NUM" 100%
-partx -u "$DISK_DEV" 2>/dev/null || partprobe "$DISK_DEV" 2>/dev/null || true
+sgdisk -d "$PART_NUM" -n "${PART_NUM}:${START_LBA}:0" -t "${PART_NUM}:8300" -c "${PART_NUM}:ALPINE_ROOT" "$DISK_DEV"
+partprobe "$DISK_DEV" 2>/dev/null || partx -u "$DISK_DEV" 2>/dev/null || true
 resize2fs "$ROOT_DEV"
 echo ""
 df -h /

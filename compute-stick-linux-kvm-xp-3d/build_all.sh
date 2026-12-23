@@ -17,6 +17,7 @@
 #   ./build_all.sh --docker                # Build inside Docker/OrbStack (linux/amd64)
 #   ./build_all.sh --remote root@HOST      # Build on a remote x86_64 Linux box over SSH
 #   ./build_all.sh --local                 # Build natively on x86_64 Linux (requires root for chroot)
+#   ./build_all.sh --drivers-only          # Rebuild drivers_xp/ + build/xp_3dfx_drivers.iso from source
 #   ./build_all.sh --efi-only              # Only rebuild build/BOOTX64.EFI
 # ==============================================================================
 set -euo pipefail
@@ -33,13 +34,14 @@ REBUILD_3DFX="${REBUILD_3DFX:-0}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --efi-only)     MODE="efi-only"; shift ;;
+        --drivers-only) MODE="drivers-only"; shift ;;
         --docker)       MODE="docker"; shift ;;
         --local)        MODE="local"; shift ;;
         --qemu-vm)      MODE="qemu-vm"; shift ;;
         --rebuild-3dfx) REBUILD_3DFX="1"; shift ;;
         --remote)       MODE="remote"; REMOTE_HOST="${2:?--remote requires user@host}"; shift 2 ;;
         -h|--help)
-            sed -n '2,22p' "${BASH_SOURCE[0]}"
+            sed -n '2,23p' "${BASH_SOURCE[0]}"
             exit 0
             ;;
         *)
@@ -56,6 +58,15 @@ sha256_file() {
         shasum -a 256 "$@"
     fi
 }
+
+if [[ "$MODE" == "drivers-only" ]]; then
+    echo "=== Building Windows XP SP3 Guest Drivers (drivers_xp/ + build/xp_3dfx_drivers.iso) ==="
+    sh "$SCRIPT_DIR/scripts/build_drivers_xp.sh"
+    echo ""
+    echo "=== SHA-256 Checksums ==="
+    sha256_file build/xp_3dfx_drivers.iso
+    exit 0
+fi
 
 echo "=== [1/2] Building UEFI 3-Option Boot Selector (build/BOOTX64.EFI) ==="
 make clean
@@ -125,17 +136,22 @@ case "$MODE" in
         fi
         REMOTE_WORK="${REMOTE_WORK:-/root/xp3d_efi_appliance}"
         echo "[*] Syncing sources to $REMOTE_HOST:$REMOTE_WORK..."
-        ssh "$REMOTE_HOST" "mkdir -p '$REMOTE_WORK/include' '$REMOTE_WORK/src/win32_tests' '$REMOTE_WORK/scripts' '$REMOTE_WORK/patches'"
+        ssh "$REMOTE_HOST" "mkdir -p '$REMOTE_WORK/include' '$REMOTE_WORK/src/win32_tests' '$REMOTE_WORK/scripts' '$REMOTE_WORK/patches' '$REMOTE_WORK/tools'"
         scp "$SCRIPT_DIR/include/vga_font8x16.h"       "$REMOTE_HOST:$REMOTE_WORK/include/"
         scp "$SCRIPT_DIR/src/xp_fb_viewer.c"           "$REMOTE_HOST:$REMOTE_WORK/src/"
         scp "$SCRIPT_DIR/src/xp3d_hotkeyd.c"           "$REMOTE_HOST:$REMOTE_WORK/src/"
         scp "$SCRIPT_DIR/src/kms_xrgb_preload.c"       "$REMOTE_HOST:$REMOTE_WORK/src/"
         scp "$SCRIPT_DIR/src/openglide_sdl2_qemu.cpp"  "$REMOTE_HOST:$REMOTE_WORK/src/"
         scp "$SCRIPT_DIR/src/win32_tests/"*            "$REMOTE_HOST:$REMOTE_WORK/src/win32_tests/"
-        scp "$SCRIPT_DIR/patches/"*.patch              "$REMOTE_HOST:$REMOTE_WORK/patches/"
+        scp "$SCRIPT_DIR/patches/"*                    "$REMOTE_HOST:$REMOTE_WORK/patches/"
+        scp "$SCRIPT_DIR/tools/xp_pe_check.py"         "$REMOTE_HOST:$REMOTE_WORK/tools/"
+        scp "$SCRIPT_DIR/tools/xp_sp3_core_exports.json" "$REMOTE_HOST:$REMOTE_WORK/tools/"
         scp "$SCRIPT_DIR/scripts/install_to_emmc.sh"   "$REMOTE_HOST:$REMOTE_WORK/scripts/"
         scp "$SCRIPT_DIR/scripts/clean_emmc.sh"        "$REMOTE_HOST:$REMOTE_WORK/scripts/"
         scp "$SCRIPT_DIR/scripts/xp_hud.sh"            "$REMOTE_HOST:$REMOTE_WORK/scripts/"
+        scp "$SCRIPT_DIR/scripts/gendef_pe32.py"       "$REMOTE_HOST:$REMOTE_WORK/scripts/"
+        scp "$SCRIPT_DIR/scripts/pack_xp_drivers_iso.py" "$REMOTE_HOST:$REMOTE_WORK/scripts/"
+        scp "$SCRIPT_DIR/scripts/build_drivers_xp.sh"  "$REMOTE_HOST:$REMOTE_WORK/scripts/"
         scp "$SCRIPT_DIR/scripts/build_appliance_3d.sh" "$REMOTE_HOST:$REMOTE_WORK/scripts/build_appliance_3d.sh"
         echo "[*] Executing build_appliance_3d.sh on $REMOTE_HOST..."
         ssh "$REMOTE_HOST" "WORK_DIR='$REMOTE_WORK' SRC_ROOT='$REMOTE_WORK' OUT_DIR='$REMOTE_WORK/out' sh '$REMOTE_WORK/scripts/build_appliance_3d.sh'"
@@ -195,18 +211,23 @@ PYEOF
 
         SEED_DIR="$VM_WORK/seed_src"
         rm -rf "$SEED_DIR" "$VM_WORK/seed.iso"
-        mkdir -p "$SEED_DIR/include" "$SEED_DIR/src/win32_tests" "$SEED_DIR/scripts" "$SEED_DIR/patches"
-        cp "$SCRIPT_DIR/include/vga_font8x16.h"        "$SEED_DIR/include/"
-        cp "$SCRIPT_DIR/src/xp_fb_viewer.c"            "$SEED_DIR/src/"
-        cp "$SCRIPT_DIR/src/xp3d_hotkeyd.c"            "$SEED_DIR/src/"
-        cp "$SCRIPT_DIR/src/kms_xrgb_preload.c"        "$SEED_DIR/src/"
-        cp "$SCRIPT_DIR/src/openglide_sdl2_qemu.cpp"   "$SEED_DIR/src/"
-        cp "$SCRIPT_DIR/src/win32_tests/"*             "$SEED_DIR/src/win32_tests/"
-        cp "$SCRIPT_DIR/patches/"*.patch               "$SEED_DIR/patches/"
-        cp "$SCRIPT_DIR/scripts/install_to_emmc.sh"    "$SEED_DIR/scripts/"
-        cp "$SCRIPT_DIR/scripts/clean_emmc.sh"         "$SEED_DIR/scripts/"
-        cp "$SCRIPT_DIR/scripts/xp_hud.sh"             "$SEED_DIR/scripts/"
-        cp "$SCRIPT_DIR/scripts/build_appliance_3d.sh" "$SEED_DIR/scripts/"
+        mkdir -p "$SEED_DIR/include" "$SEED_DIR/src/win32_tests" "$SEED_DIR/scripts" "$SEED_DIR/patches" "$SEED_DIR/tools"
+        cp "$SCRIPT_DIR/include/vga_font8x16.h"          "$SEED_DIR/include/"
+        cp "$SCRIPT_DIR/src/xp_fb_viewer.c"              "$SEED_DIR/src/"
+        cp "$SCRIPT_DIR/src/xp3d_hotkeyd.c"              "$SEED_DIR/src/"
+        cp "$SCRIPT_DIR/src/kms_xrgb_preload.c"          "$SEED_DIR/src/"
+        cp "$SCRIPT_DIR/src/openglide_sdl2_qemu.cpp"     "$SEED_DIR/src/"
+        cp "$SCRIPT_DIR/src/win32_tests/"*               "$SEED_DIR/src/win32_tests/"
+        cp "$SCRIPT_DIR/patches/"*                       "$SEED_DIR/patches/"
+        cp "$SCRIPT_DIR/tools/xp_pe_check.py"            "$SEED_DIR/tools/"
+        cp "$SCRIPT_DIR/tools/xp_sp3_core_exports.json"  "$SEED_DIR/tools/"
+        cp "$SCRIPT_DIR/scripts/install_to_emmc.sh"      "$SEED_DIR/scripts/"
+        cp "$SCRIPT_DIR/scripts/clean_emmc.sh"           "$SEED_DIR/scripts/"
+        cp "$SCRIPT_DIR/scripts/xp_hud.sh"               "$SEED_DIR/scripts/"
+        cp "$SCRIPT_DIR/scripts/gendef_pe32.py"          "$SEED_DIR/scripts/"
+        cp "$SCRIPT_DIR/scripts/pack_xp_drivers_iso.py"  "$SEED_DIR/scripts/"
+        cp "$SCRIPT_DIR/scripts/build_drivers_xp.sh"     "$SEED_DIR/scripts/"
+        cp "$SCRIPT_DIR/scripts/build_appliance_3d.sh"   "$SEED_DIR/scripts/"
         if [[ "$REBUILD_3DFX" != "1" && -f "$SCRIPT_DIR/build/xplinux3d.sqfs" ]]; then
             mkdir -p "$SEED_DIR/prebuilt"
             cp "$SCRIPT_DIR/build/xplinux3d.sqfs" "$SEED_DIR/prebuilt/"

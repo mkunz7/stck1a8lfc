@@ -5,7 +5,7 @@ An upgraded, hardware-3D-accelerated sibling of [`compute-stick-linux-kvm-xp`](.
 Where 2D `XpLinux` renders Windows XP via an emulated Bochs VBE framebuffer, **`XpLinux-3D`** compiles **QEMU `9.2.2` patched with [`kjliew/qemu-3dfx`](https://github.com/kjliew/qemu-3dfx)** (`mesapt` OpenGL passthrough + `glidept` 3Dfx Glide passthrough) alongside a **zero-X11 / zero-Wayland `SDL2 KMSDRM` + Mesa `crocus` OpenGL 3.3** graphics stack and a **safe one-click / boot-menu installer (`install-to-emmc`)** that installs the entire appliance + `winxp.img` directly onto the Compute Stick's soldered **`8 GB` internal eMMC (`/dev/mmcblk0`)**.
 
 > **Quick Navigation — Following in Our Footsteps:**
-> * **[`drivers_xp/README.md`](./drivers_xp/README.md)** — Ready-to-use **prebuilt Windows XP SP3 3D & 2D guest drivers** (`OPENGL`, `GLIDE`, `WINED3D_DX`, `CNC_DDRAW_2D`, `xp3d_unfreeze.exe`, `.BAT` game installers, and `DEMO` test apps) + `python3 scripts/pack_xp_drivers_iso.py` to pack `build/xp_3dfx_drivers.iso` in `< 1s` without a full build.
+> * **[`drivers_xp/README.md`](./drivers_xp/README.md)** — Ready-to-use **prebuilt Windows XP SP3 3D & 2D guest drivers** (`OPENGL`, `GLIDE`, `WINED3D_DX`, `CNC_DDRAW_2D`, `xp3d_unfreeze.exe`, `.BAT` game installers, and `DEMO` test apps), standalone source builder (`./scripts/build_drivers_xp.sh` / `./build_all.sh --drivers-only`), and `< 1s` ISO packer (`python3 scripts/pack_xp_drivers_iso.py`).
 > * **[`3dfixes.md`](./3dfixes.md)** — Complete engineering postmortem & fix log covering all **12 host/guest bugs** we had to solve across KMSDRM/GBM, musl `8 MiB` thread stacks, `qemu-3dfx` `WRAPGL32`, `OpenGLide`, `WineD3D 1.8.7`, `cnc-ddraw` *StarCraft* palette hooks, abnormal-exit HDMI freezes (`xp3d_unfreeze.exe`), and XP SP3 MinGW C++ ABI traps.
 
 ---
@@ -72,6 +72,10 @@ cd compute-stick-linux-kvm-xp-3d
 ./build_all.sh --remote root@<ip>     # Remote x86_64 Linux host over SSH
 sudo ./build_all.sh --local           # Native x86_64 Linux host
 ./build_all.sh --efi-only             # Rebuild only build/BOOTX64.EFI (UEFI boot menu)
+
+# Rebuild ONLY the Windows XP SP3 guest drivers (drivers_xp/ + build/xp_3dfx_drivers.iso)
+# directly from source on macOS (`brew install mingw-w64 cdrtools`), Linux, or `--docker`:
+./build_all.sh --drivers-only         # (or: ./scripts/build_drivers_xp.sh / make drivers-xp)
 
 # Or repack ONLY build/xp_3dfx_drivers.iso in <1s from the prebuilt drivers_xp/ tree:
 python3 scripts/pack_xp_drivers_iso.py

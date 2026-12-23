@@ -18,9 +18,12 @@ LLD_FLAVOR := $(if $(findstring lld-link,$(notdir $(LLD))),,-flavor link)
 CFLAGS  := -target x86_64-unknown-windows -ffreestanding -fno-builtin -fno-stack-protector \
            -mno-stack-arg-probe -fshort-wchar -mno-red-zone -O2 -Wall -Wextra -Iinclude
 
-.PHONY: all clean check-deps
+.PHONY: all clean check-deps drivers-xp
 
 all: check-deps build/BOOTX64.EFI
+
+drivers-xp:
+	./scripts/build_drivers_xp.sh
 
 check-deps:
 	@if [ -z "$(LLD)" ] || [ ! -x "$(LLD)" ]; then \

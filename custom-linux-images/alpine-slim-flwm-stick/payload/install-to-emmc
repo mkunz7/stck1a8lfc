@@ -35,8 +35,8 @@ lsblk "$TARGET_DISK" || true
 echo ""
 echo "WARNING: ALL existing data on $TARGET_DISK will be PERMANENTLY ERASED!"
 echo "Layout:"
-echo "  - ${TARGET_DISK}p1 : 64 MiB FAT32 Dual-Arch UEFI ESP (32-bit + 64-bit)"
-echo "  - ${TARGET_DISK}p2 : Remaining (~7.06 GiB) ext4 Alpine-Slim Root (~220 MiB used!)"
+echo "  - ${TARGET_DISK}p1 : 128 MiB FAT32 Dual-Arch UEFI ESP (64-bit UKI + 32-bit EFI)"
+echo "  - ${TARGET_DISK}p2 : Remaining (~7.00 GiB) ext4 Alpine-Slim Root (~620 MiB used!)"
 echo "  - Swap             : 512 MiB zstd zram in RAM (protects eMMC wear)"
 echo ""
 
@@ -56,11 +56,11 @@ for p in "${TARGET_DISK}"p* "${TARGET_DISK}"[0-9]*; do
     umount -f "$p" 2>/dev/null || true
 done
 
-echo "[2/6] Partitioning $TARGET_DISK (GPT: 64 MiB ESP + ext4 root)..."
+echo "[2/6] Partitioning $TARGET_DISK (GPT: 128 MiB ESP + ext4 root)..."
 wipefs -a "$TARGET_DISK" 2>/dev/null || true
 sgdisk --zap-all "$TARGET_DISK"
-sgdisk -n 1:2048:+64M -t 1:EF00 -c 1:"ALPINE_ESP" "$TARGET_DISK"
-sgdisk -n 2:0:0       -t 2:8300 -c 2:"ALPINE_ROOT" "$TARGET_DISK"
+sgdisk -n 1:2048:+128M -t 1:EF00 -c 1:"ALPINE_ESP" "$TARGET_DISK"
+sgdisk -n 2:0:0        -t 2:8300 -c 2:"ALPINE_ROOT" "$TARGET_DISK"
 partprobe "$TARGET_DISK" 2>/dev/null || partx -u "$TARGET_DISK" 2>/dev/null || mdev -s 2>/dev/null || true
 sleep 2
 
@@ -87,15 +87,18 @@ tar -C / --one-file-system --exclude=./tmp/* --exclude=./mnt/* --exclude=./Lost+
 mkdir -p "$MNT/dev" "$MNT/proc" "$MNT/sys" "$MNT/tmp" "$MNT/run" "$MNT/mnt" "$MNT/media"
 chmod 1777 "$MNT/tmp"
 
-echo "[5/6] Installing Dual-Architecture UEFI Bootloaders (32-bit IA32 + 64-bit X64)..."
+echo "[5/6] Installing Dual-Architecture UEFI Bootloaders (32-bit IA32 + 64-bit X64 UKI)..."
 cp -a /boot/efi/* "$MNT/boot/efi/"
+mkdir -p "$MNT/boot/efi/boot"
+[ -f "$MNT/boot/efi/boot/vmlinuz-lts" ]   || cp /boot/vmlinuz-lts "$MNT/boot/efi/boot/vmlinuz-lts"
+[ -f "$MNT/boot/efi/boot/initramfs-lts" ] || cp /boot/initramfs-lts "$MNT/boot/efi/boot/initramfs-lts"
 
 cat > "$MNT/etc/fstab" <<EOF
 UUID=$ROOT_UUID  /          ext4  rw,noatime,commit=30,errors=remount-ro  0 1
 UUID=$EFI_UUID   /boot/efi  vfat  rw,noatime,fmask=0022,dmask=0022        0 2
 EOF
 
-/usr/local/sbin/write-grub-cfg "$ROOT_UUID" \
+/usr/local/sbin/write-grub-cfg "$ROOT_UUID" "$EFI_UUID" \
     "$MNT/boot/grub/grub.cfg" \
     "$MNT/boot/efi/EFI/BOOT/grub.cfg" \
     "$MNT/boot/efi/EFI/ubuntu/grub.cfg"

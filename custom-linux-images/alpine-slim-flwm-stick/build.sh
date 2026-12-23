@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_DIR="${WORK_DIR:-$SCRIPT_DIR/work}"
 OUT_IMG_NAME="alpine-slim-flwm-computestick-x86_64.img"
 OUT_GZ="$SCRIPT_DIR/${OUT_IMG_NAME}.gz"
-RAW_SIZE="${RAW_SIZE:-1300M}"
+RAW_SIZE="${RAW_SIZE:-1364M}"
 ALPINE_MIRROR="${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine/latest-stable}"
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -77,7 +77,7 @@ mirror, work = sys.argv[1], sys.argv[2]
 # 1. Resolve latest alpine-virt x86_64 ISO + SHA256 from latest-releases.yaml
 yaml_url = f"{mirror}/releases/x86_64/latest-releases.yaml"
 yaml_txt = urllib.request.urlopen(yaml_url).read().decode()
-blocks = yaml_txt.split("- branch:")
+blocks = re.split(r"(?m)^-(?:\s|$)", yaml_txt)
 iso_file = iso_sha = None
 for b in blocks:
     m_file = re.search(r"file:\s*(alpine-virt-[0-9.]+-x86_64\.iso)", b)

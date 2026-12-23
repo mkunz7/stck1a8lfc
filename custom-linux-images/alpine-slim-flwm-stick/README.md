@@ -24,20 +24,22 @@ It boots a **64-bit Linux kernel + 64-bit KVM hypervisor** seamlessly from **bot
 
 ```mermaid
 flowchart LR
-    BIOS32["32-bit IA32 UEFI BIOS\n(Windows 8.1/10 Mode)"] --> GRUB32["BOOTIA32.EFI\n(Standalone i386-efi GRUB2)"]
-    BIOS64["64-bit X64 UEFI BIOS\n(Ubuntu 14.04 Mode)"] --> GRUB64["BOOTX64.EFI & EFI/ubuntu/shimx64.efi\n(Standalone x86_64-efi GRUB2)"]
-    GRUB32 -->|"EFI Handover Protocol\n(CONFIG_EFI_MIXED=y)"| KERN["64-bit Linux 7.3-lts Kernel\nintel_idle.max_cstate=1\ntransparent_hugepage=madvise"]
-    GRUB64 --> KERN
+    BIOS32["32-bit IA32 UEFI BIOS\n(Windows 8.1/10 Mode)"] --> GRUB32["BOOTIA32.EFI\n(Standalone i386-efi GRUB2\non 128 MiB FAT32 ESP)"]
+    BIOS64["64-bit X64 UEFI BIOS\n(Ubuntu 14.04 Mode)"] --> GRUB64["BOOTX64.EFI & EFI/ubuntu/shimx64.efi\n(Standalone x86_64-efi GRUB2\non 128 MiB FAT32 ESP)"]
+    GRUB32 -->|"FAT32 ESP Direct Load +\nEFI Handover (CONFIG_EFI_MIXED=y)"| KERN["64-bit Linux 7.3-lts Kernel\nintel_idle.max_cstate=1\ntransparent_hugepage=madvise"]
+    GRUB64 -->|"Chainloads ALPINE64.EFI\n(systemd-stub Unified Kernel Image)"| KERN
     KERN --> HOST["Alpine-Slim User Space (14.5 MiB AnonPages)\nmdevd + libudev-zero | 2D KMS Xorg | FLWM + st"]
     KERN --> KVM["/dev/kvm (kvm_intel VT-x + 2 MiB EPT Huge Pages)\nQEMU 11.1.4 + SDL2/Curses UI + OVMF UEFI"]
 ```
 
-### 1. Dual-Architecture 32-bit & 64-bit UEFI Boot
-The `STCK1A8LFC` BIOS (`FCBYT10H.86A`) contains two mutually exclusive UEFI firmware modes:
+### 1. Dual-Architecture 32-bit & 64-bit UEFI Boot (AMI Aptio Hardened)
+The `STCK1A8LFC` BIOS (`FCBYT10H.86A`) contains two mutually exclusive 2015 AMI Aptio UEFI firmware modes:
 - **`Windows 8.1 / 10 32-bit` mode:** Runs pure 32-bit IA32 UEFI firmware that only searches `\EFI\BOOT\BOOTIA32.EFI`.
-- **`Ubuntu 14.04 LTS 64-bit` mode:** Which chainloads `\EFI\BOOT\BOOTX64.EFI` but does not support windows x64.
+- **`Ubuntu 14.04 LTS 64-bit` mode:** Searches `\EFI\ubuntu\shimx64.efi` / `\EFI\BOOT\BOOTX64.EFI`, where AMI Aptio's UEFI `BlockIo` + GRUB `2.16` `EFI_LOAD_FILE2_PROTOCOL` cross-partition `ext2.mod` callbacks can drop `initramfs-lts`.
 
-During build, `provision_slim.sh` extracts Alpine's `x86` (`i386-efi`) GRUB modules alongside `x86_64-efi` and generates standalone EFI binaries at **all three paths** (`\EFI\BOOT\BOOTIA32.EFI`, `\EFI\BOOT\BOOTX64.EFI`, and `\EFI\ubuntu\shimx64.efi` + `grubx64.efi`). In 32-bit BIOS mode, 32-bit GRUB loads the 64-bit Linux kernel directly via `CONFIG_EFI_MIXED=y`, transitioning the Atom `Z3735F` into 64-bit long mode while thunking 32-bit EFI runtime calls safely.
+During build, `provision_slim.sh` creates a **128 MiB FAT32 ESP (`ALPINE_EFI`)** so GRUB never reads `ext4` Partition 2 during firmware boot:
+- **64-bit UEFI (`BOOTX64.EFI` / `EFI/ubuntu/*`):** Chainloads **`\EFI\ALPINE\ALPINE64.EFI`**, a `ukify` + `systemd-efistub` **Unified Kernel Image (UKI)** embedding both `vmlinuz-lts` and `initramfs-lts` into a single signed-layout PE binary (without a static `.cmdline` section, so GRUB menu entries pass per-entry kernel arguments via UEFI `LoadOptions` while `systemd-stub` serves `.initrd` straight from RAM with zero disk/ext4 I/O). A 4th GRUB entry (`Direct RAM Preload Fallback`) also boots `/boot/vmlinuz-legacy` + `/boot/initramfs-lts` from the FAT32 ESP with `MajorImageVersion=0` (`initrd_use_loadfile2=0`).
+- **32-bit UEFI (`BOOTIA32.EFI`):** Patches GRUB `2.16`'s `i386-efi/linux.mod` `PE32+` fallback `grub_errno` quirk and loads `/boot/vmlinuz-lts` + `/boot/initramfs-lts` directly from the FAT32 ESP via `CONFIG_EFI_MIXED=y`, transitioning the Atom `Z3735F` into 64-bit long mode cleanly.
 
 ### 2. Five Targeted RAM & Storage Optimizations
 1. **Toggleable 2D / 3D Graphics (`enable-3d` / `disable-3d`):**

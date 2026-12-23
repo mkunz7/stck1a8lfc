@@ -1,10 +1,38 @@
 #!/bin/sh
 # Generate dual-arch (32-bit IA32 + 64-bit X64) GRUB2 config for Alpine-Slim 3.25 + FLWM
-# Uses transparent_hugepage=madvise: 0 MiB THP bloat on host desktop, full 2 MiB EPT hugepages for QEMU/KVM!
+# - Points GRUB $root at the FAT32 ESP ($EFI_UUID) so AMI Aptio UEFI never touches ext4 Partition 2
+# - On 64-bit UEFI, chainloads Unified Kernel Image /EFI/ALPINE/ALPINE64.EFI (systemd-stub RAM initrd,
+#   bypassing AMI Aptio EFI_LOAD_FILE2_PROTOCOL bugs) with a Direct RAM Preload fallback (/boot/vmlinuz-legacy)
+# - On 32-bit UEFI, boots /boot/vmlinuz-lts + /boot/initramfs-lts directly from the FAT32 ESP via EFI handover
+# - Uses transparent_hugepage=madvise: 0 MiB THP bloat on host desktop, full 2 MiB EPT hugepages for QEMU/KVM!
 set -eu
 
 ROOT_UUID="$1"
 shift
+
+EFI_UUID=""
+if [ "$#" -ge 1 ]; then
+    case "$1" in
+        */*|*.cfg)
+            ;;
+        *)
+            EFI_UUID="$1"
+            shift
+            ;;
+    esac
+fi
+
+if [ -z "$EFI_UUID" ] && [ -f /etc/fstab ]; then
+    EFI_UUID="$(awk '$2=="/boot/efi" && $1 ~ /^UUID=/ {sub(/^UUID=/, "", $1); print $1; exit}' /etc/fstab 2>/dev/null || true)"
+fi
+
+if [ -n "$EFI_UUID" ]; then
+    SEARCH_BLOCK="if ! search --no-floppy --fs-uuid --set=root $EFI_UUID; then
+    search --no-floppy --file --set=root /boot/initramfs-lts
+fi"
+else
+    SEARCH_BLOCK="search --no-floppy --file --set=root /boot/initramfs-lts"
+fi
 
 for CFG in "$@"; do
     mkdir -p "$(dirname "$CFG")"
@@ -15,26 +43,50 @@ set timeout=2
 insmod part_gpt
 insmod part_msdos
 insmod fat
-insmod ext2
+insmod chain
 insmod efi_gop
 insmod all_video
 insmod gfxterm
 
-search --no-floppy --fs-uuid --set=root $ROOT_UUID
+$SEARCH_BLOCK
 
-menuentry "Alpine-Slim 3.25 + FLWM (Ultra-Low RAM + KVM THP=madvise, Bay Trail Stable)" {
-    linux /boot/vmlinuz-lts root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait intel_idle.max_cstate=1 transparent_hugepage=madvise i915.fastboot=1 quiet
-    initrd /boot/initramfs-lts
-}
+if [ "\$grub_cpu" = "x86_64" ]; then
+    menuentry "Alpine-Slim 3.25 + FLWM (Ultra-Low RAM + KVM THP=madvise, Bay Trail Stable)" {
+        chainloader /EFI/ALPINE/ALPINE64.EFI root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait intel_idle.max_cstate=1 transparent_hugepage=madvise i915.fastboot=1
+    }
 
-menuentry "Alpine-Slim 3.25 + FLWM (THP=never Maximum Host RAM Savings)" {
-    linux /boot/vmlinuz-lts root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait intel_idle.max_cstate=1 transparent_hugepage=never i915.fastboot=1 quiet
-    initrd /boot/initramfs-lts
-}
+    menuentry "Alpine-Slim 3.25 + FLWM (THP=never Maximum Host RAM Savings)" {
+        chainloader /EFI/ALPINE/ALPINE64.EFI root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait intel_idle.max_cstate=1 transparent_hugepage=never i915.fastboot=1
+    }
 
-menuentry "Alpine-Slim 3.25 (Pure Console Mode - Ideal Headless KVM Host)" {
-    linux /boot/vmlinuz-lts root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait intel_idle.max_cstate=1 transparent_hugepage=madvise i915.fastboot=1 systemd.unit=multi-user.target nox
-    initrd /boot/initramfs-lts
-}
+    menuentry "Alpine-Slim 3.25 (Pure Console Mode - Ideal Headless KVM Host)" {
+        chainloader /EFI/ALPINE/ALPINE64.EFI root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait intel_idle.max_cstate=1 transparent_hugepage=madvise i915.fastboot=1 systemd.unit=multi-user.target nox
+    }
+
+    menuentry "Alpine-Slim 3.25 + FLWM (Direct RAM Preload Fallback)" {
+        linux /boot/vmlinuz-legacy root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait intel_idle.max_cstate=1 transparent_hugepage=madvise i915.fastboot=1
+        initrd /boot/initramfs-lts
+    }
+else
+    menuentry "Alpine-Slim 3.25 + FLWM (Ultra-Low RAM + KVM THP=madvise, Bay Trail Stable)" {
+        linux /boot/vmlinuz-lts root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait intel_idle.max_cstate=1 transparent_hugepage=madvise i915.fastboot=1
+        initrd /boot/initramfs-lts
+    }
+
+    menuentry "Alpine-Slim 3.25 + FLWM (THP=never Maximum Host RAM Savings)" {
+        linux /boot/vmlinuz-lts root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait intel_idle.max_cstate=1 transparent_hugepage=never i915.fastboot=1
+        initrd /boot/initramfs-lts
+    }
+
+    menuentry "Alpine-Slim 3.25 (Pure Console Mode - Ideal Headless KVM Host)" {
+        linux /boot/vmlinuz-lts root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait intel_idle.max_cstate=1 transparent_hugepage=madvise i915.fastboot=1 systemd.unit=multi-user.target nox
+        initrd /boot/initramfs-lts
+    }
+
+    menuentry "Alpine-Slim 3.25 + FLWM (Direct RAM Preload Fallback)" {
+        linux /boot/vmlinuz-legacy root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait intel_idle.max_cstate=1 transparent_hugepage=madvise i915.fastboot=1
+        initrd /boot/initramfs-lts
+    }
+fi
 EOF
 done

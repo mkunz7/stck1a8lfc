@@ -1,0 +1,83 @@
+# MX-Comfort inspired dark slate Fluxbox style for Compute Stick
+style.name: mx-comfort
+style.author: stck1a8lfc
+
+background: flat solid
+background.color: #1c2028
+
+# Fonts
+menu.frame.font:                sans-10
+menu.title.font:                sans-10:bold
+toolbar.clock.font:             sans-10:bold
+toolbar.workspace.font:         sans-10:bold
+toolbar.iconbar.focused.font:   sans-10:bold
+toolbar.iconbar.unfocused.font: sans-10
+window.font:                    sans-10:bold
+
+# Window titlebars & borders
+window.bevelWidth:              2
+window.borderWidth:             1
+window.borderColor:             #151820
+window.roundCorners:            TopLeft TopRight
+window.justify:                 Center
+
+window.title.height:            26
+window.title.focus:             flat solid
+window.title.focus.color:       #262c38
+window.title.unfocus:           flat solid
+window.title.unfocus.color:     #2e3440
+
+window.label.focus:             parentrelative
+window.label.focus.textColor:   #ffffff
+window.label.unfocus:           parentrelative
+window.label.unfocus.textColor: #aeb6c4
+
+window.button.focus:            parentrelative
+window.button.focus.picColor:   #ffffff
+window.button.unfocus:          parentrelative
+window.button.unfocus.picColor: #aeb6c4
+window.button.pressed:          flat solid
+window.button.pressed.color:    #4c78cc
+window.button.pressed.picColor: #ffffff
+
+window.close.focus:             flat solid
+window.close.focus.color:       #3b6db3
+window.close.focus.picColor:    #ffffff
+window.close.unfocus:           parentrelative
+window.close.unfocus.picColor:  #aeb6c4
+
+window.handleWidth:             3
+window.handle.focus:            flat solid
+window.handle.focus.color:      #262c38
+window.handle.unfocus:          flat solid
+window.handle.unfocus.color:    #2e3440
+window.grip.focus:              flat solid
+window.grip.focus.color:        #4c78cc
+window.grip.unfocus:            flat solid
+window.grip.unfocus.color:      #2e3440
+
+# Menus
+menu.bevelWidth:                2
+menu.borderWidth:               1
+menu.borderColor:               #151820
+menu.itemHeight:                24
+menu.titleHeight:               26
+
+menu.title:                     flat solid
+menu.title.color:               #1f242e
+menu.title.textColor:           #ffffff
+menu.title.justify:             Center
+
+menu.frame:                     flat solid
+menu.frame.color:               #2c303a
+menu.frame.textColor:           #ffffff
+menu.frame.disableColor:        #7b8494
+menu.frame.justify:             Left
+
+menu.hilite:                    flat solid
+menu.hilite.color:              #adc2eb
+menu.hilite.textColor:          #181a20
+menu.hilite.justify:            Left
+
+menu.bullet:                    triangle
+menu.bullet.position:           Right

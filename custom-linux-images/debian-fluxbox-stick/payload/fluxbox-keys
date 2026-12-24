@@ -1,0 +1,6 @@
+Mod4 space :Exec rofi -show drun
+Mod1 space :Exec rofi -show drun
+Mod1 F2 :Exec rofi -show run
+Mod4 Return :Exec st
+Mod1 F4 :Close
+Mod1 Tab :NextWindow {groups}

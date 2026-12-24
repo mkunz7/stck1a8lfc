@@ -65,6 +65,7 @@ cd compute-stick-linux-kvm-xp-3d
 
 ### 5. [`custom-linux-images/`](./custom-linux-images/README.md) — Ultra-Lightweight Dual-Arch UEFI (`IA32` + `X64`) 64-Bit Linux + FLWM + QEMU/KVM Distros
 Three reproducible, zero-root image builders (`macOS` & `Linux`) tailored for the `1 GB` RAM Compute Stick—booting natively in **both** `Windows 32-bit` (`BOOTIA32.EFI` via `CONFIG_EFI_MIXED=y`) and `Ubuntu 64-bit` (`BOOTX64.EFI`) BIOS modes with `RTL8723BS` SDIO Wi-Fi, Bay Trail HDMI LPE Audio, `install-to-emmc`, `transparent_hugepage=madvise` 2 MiB EPT pages, and pre-configured `QEMU 11.1 + KVM` (`start-vm`):
+* **[`debian-fluxbox-stick/`](./custom-linux-images/debian-fluxbox-stick/README.md) (Recommended):** Debian 13 (`Trixie`) + `Fluxbox` + `Rofi` + `Tint2` + 3D Mesa `crocus` + Vulkan + `i386` multiarch + `MangoHud` + `Falkon` + `Bluetooth` (`Xbox`/BLE) + `HDMI Audio` (`softvol`) — **`~178 MiB` idle RAM at desktop**.
 * **[`tinycore-flwm-stick/`](./custom-linux-images/tinycore-flwm-stick/README.md):** Tiny CorePure64 17.1 (`Xfbdev` + `FLWM`) — **`51–80 MiB` idle RAM at desktop** (`856–885 MiB` free for VMs).
 * **[`alpine-slim-flwm-stick/`](./custom-linux-images/alpine-slim-flwm-stick/README.md):** Alpine 3.25 (`mdevd` + `FLWM` + on-demand `enable-3d` / `disable-3d` OpenGL toggle) — **`109–113 MiB` idle RAM at desktop**.
 * **[`alpine-flwm-stick/`](./custom-linux-images/alpine-flwm-stick/README.md):** Alpine 3.25 (`Xorg` + always-on 3D Mesa `crocus` + `NetworkManager`) — **`195–210 MiB` idle RAM at desktop**.

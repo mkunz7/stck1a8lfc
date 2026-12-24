@@ -1,0 +1,85 @@
+#!/bin/sh
+# Lightweight interactive Bluetooth controller/device connector for RTL8723BS (hci0)
+set -eu
+
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo "$0" "$@"
+fi
+
+if ! systemctl is-active --quiet bluetooth 2>/dev/null; then
+    systemctl start bluetooth
+    sleep 1
+fi
+
+rfkill unblock bluetooth 2>/dev/null || true
+bluetoothctl power on >/dev/null 2>&1 || true
+
+echo "=== Paired Bluetooth Devices ==="
+bluetoothctl devices Paired 2>/dev/null || bluetoothctl paired-devices 2>/dev/null || true
+echo ""
+echo "[*] Scanning for ALL Bluetooth devices (8 seconds)..."
+echo "    (Put your controller/device in pairing mode now!)"
+{
+    echo "scan on"
+    sleep 8
+    echo "scan off"
+    echo "quit"
+} | bluetoothctl >/dev/null 2>&1 || true
+
+LIST_FILE="/tmp/.bt_all_devices"
+: > "$LIST_FILE"
+bluetoothctl devices | while read -r _ mac rest; do
+    [ -n "${mac:-}" ] || continue
+    info="$(bluetoothctl info "$mac" 2>/dev/null || true)"
+    icon="$(printf '%s\n' "$info" | awk -F': ' '/Icon:/{print $2; exit}')"
+    if [ -n "${icon:-}" ]; then
+        printf '%s  %s  [%s]\n' "$mac" "${rest:-$mac}" "$icon" >> "$LIST_FILE"
+    else
+        printf '%s  %s\n' "$mac" "${rest:-$mac}" >> "$LIST_FILE"
+    fi
+done
+
+echo ""
+echo "=== Discovered Bluetooth Devices ==="
+if [ -s "$LIST_FILE" ]; then
+    nl -w2 -s') ' "$LIST_FILE"
+else
+    echo "  (No devices found.)"
+fi
+echo ""
+printf "Enter number or MAC address to pair & connect (blank to open bluetoothctl): "
+read -r CHOICE
+
+if [ -z "$CHOICE" ]; then
+    rm -f "$LIST_FILE"
+    exec bluetoothctl
+fi
+
+MAC="$CHOICE"
+case "$CHOICE" in
+    *[!0-9]*) ;;
+    *)
+        MAC="$(sed -n "${CHOICE}p" "$LIST_FILE" | awk '{print $1}')"
+        ;;
+esac
+rm -f "$LIST_FILE"
+
+if [ -z "$MAC" ]; then
+    echo "ERROR: Invalid selection."
+    exit 1
+fi
+
+echo "[*] Pairing, trusting, and connecting $MAC ..."
+# Use btmgmt NoInputNoOutput (-c 3) first for BLE HID controllers, then trust + connect via bluetoothctl
+btmgmt pair -c 3 -t 1 "$MAC" >/dev/null 2>&1 || btmgmt pair -c 3 -t 0 "$MAC" >/dev/null 2>&1 || true
+{
+    echo "agent NoInputNoOutput"
+    echo "default-agent"
+    echo "pair $MAC"
+    sleep 3
+    echo "trust $MAC"
+    echo "connect $MAC"
+    sleep 3
+    echo "info $MAC"
+    echo "quit"
+} | bluetoothctl 2>&1 | grep -E "Pairing|Paired|Bonded|Trusted|Connected|Name:|Failed|Error" || true

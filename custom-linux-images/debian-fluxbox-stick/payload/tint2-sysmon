@@ -1,0 +1,54 @@
+#!/bin/sh
+# Lightweight CPU%, RAM%, Swap%, and average CPU Temp readout for tint2 executor
+STAT_PREV="/tmp/.tint2_cpu_prev"
+
+read -r _ u n s i io irq sirq _ < /proc/stat
+TOTAL=$((u + n + s + i + io + irq + sirq))
+IDLE=$((i + io))
+
+CPU_PCT=0
+if [ -f "$STAT_PREV" ]; then
+    read -r PTOTAL PIDLE < "$STAT_PREV" 2>/dev/null || true
+    DT=$((TOTAL - ${PTOTAL:-0}))
+    DI=$((IDLE - ${PIDLE:-0}))
+    if [ "$DT" -gt 0 ]; then
+        CPU_PCT=$(( ( (DT - DI) * 100 ) / DT ))
+    fi
+fi
+printf '%s %s\n' "$TOTAL" "$IDLE" > "$STAT_PREV"
+
+eval "$(awk '
+/MemTotal:/     {mt=$2}
+/MemAvailable:/ {ma=$2}
+/SwapTotal:/    {st=$2}
+/SwapFree:/     {sf=$2}
+END {
+    mp = (mt > 0) ? int(((mt - ma) * 100) / mt + 0.5) : 0;
+    sp = (st > 0) ? int(((st - sf) * 100) / st + 0.5) : 0;
+    printf "MEM_PCT=%d SWP_PCT=%d\n", mp, sp;
+}' /proc/meminfo)"
+
+TEMP_SUM=0
+TEMP_CNT=0
+for h in /sys/class/hwmon/hwmon*; do
+    [ -e "$h/name" ] || continue
+    case "$(cat "$h/name" 2>/dev/null)" in
+        coretemp|soc_dts*)
+            for t in "$h"/temp*_input; do
+                [ -e "$t" ] || continue
+                v="$(cat "$t" 2>/dev/null || echo 0)"
+                if [ "$v" -gt 0 ] 2>/dev/null; then
+                    TEMP_SUM=$((TEMP_SUM + v))
+                    TEMP_CNT=$((TEMP_CNT + 1))
+                fi
+            done
+            ;;
+    esac
+done
+
+if [ "$TEMP_CNT" -gt 0 ]; then
+    TEMP_C=$(( (TEMP_SUM / TEMP_CNT + 500) / 1000 ))
+    printf 'CPU %2d%% | RAM %2d%% | SWP %2d%% | %2d°C\n' "$CPU_PCT" "$MEM_PCT" "$SWP_PCT" "$TEMP_C"
+else
+    printf 'CPU %2d%% | RAM %2d%% | SWP %2d%%\n' "$CPU_PCT" "$MEM_PCT" "$SWP_PCT"
+fi

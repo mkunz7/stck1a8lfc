@@ -1,0 +1,12 @@
+#!/bin/sh
+clear
+fastfetch || true
+echo ""
+echo "  Quick Commands (user: stick / pass: debian, passwordless sudo):"
+echo "   * Super / Alt+Space -> Open Rofi app launcher"
+echo "   * falkon &          -> Web browser (3D Mesa Gen7 enabled)"
+echo "   * sudo connect-wifi -> Scan & connect RTL8723BS Wi-Fi"
+echo "   * sudo expand-rootfs -> Expand USB SSD to 100%"
+echo "   * sudo install-to-emmc -> Install Debian Fluxbox to 8GB eMMC"
+echo ""
+exec /bin/bash -l

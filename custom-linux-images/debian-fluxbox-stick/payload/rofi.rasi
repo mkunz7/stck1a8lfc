@@ -1,0 +1,109 @@
+configuration {
+    modi: "drun,run,window";
+    show-icons: false;
+    font: "DejaVu Sans 11";
+    terminal: "st";
+    display-drun: "Apps";
+    display-run: "Run";
+    display-window: "Windows";
+}
+
+* {
+    bg:          #2c2e33;
+    bg-alt:      #1e232d;
+    bg-input:    #3a3f4b;
+    fg:          #f0f2f5;
+    fg-dim:      #9aa3b2;
+    accent:      #3b6db3;
+    sel-bg:      #b4c8ec;
+    sel-fg:      #161920;
+    border-col:  #151820;
+
+    background-color: transparent;
+    text-color:       @fg;
+    margin:           0px;
+    padding:          0px;
+}
+
+window {
+    background-color: @bg;
+    border:           1px;
+    border-color:     @border-col;
+    border-radius:    4px;
+    width:            360px;
+    location:         southwest;
+    anchor:           southwest;
+    x-offset:         6px;
+    y-offset:         -38px;
+}
+
+mainbox {
+    children: [ inputbar, mode-switcher, listview ];
+}
+
+inputbar {
+    background-color: @bg-alt;
+    padding:          10px;
+    spacing:          8px;
+    children:         [ prompt, entry ];
+}
+
+prompt {
+    background-color: @bg-alt;
+    text-color:       @fg-dim;
+    padding:          6px 4px;
+    font:             "DejaVu Sans Bold 10";
+}
+
+entry {
+    background-color: @bg-input;
+    text-color:       @fg;
+    placeholder:      "Search apps...";
+    placeholder-color:@fg-dim;
+    padding:          6px 10px;
+    border-radius:    4px;
+}
+
+mode-switcher {
+    background-color: @bg-alt;
+    border:           0px 0px 1px 0px;
+    border-color:     @border-col;
+}
+
+button {
+    padding:          8px 10px;
+    text-color:       @fg-dim;
+    background-color: @bg-alt;
+    font:             "DejaVu Sans Bold 10";
+}
+
+button selected {
+    background-color: @accent;
+    text-color:       #ffffff;
+}
+
+listview {
+    lines:            11;
+    columns:          1;
+    fixed-height:     true;
+    scrollbar:        false;
+    padding:          6px 0px;
+    background-color: @bg;
+}
+
+element {
+    padding:          8px 14px;
+    background-color: @bg;
+    text-color:       @fg;
+}
+
+element selected {
+    background-color: @sel-bg;
+    text-color:       @sel-fg;
+}
+
+element-text {
+    background-color: inherit;
+    text-color:       inherit;
+    vertical-align:   0.5;
+}

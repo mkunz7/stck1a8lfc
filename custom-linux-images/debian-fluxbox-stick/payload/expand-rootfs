@@ -1,0 +1,34 @@
+#!/bin/sh
+# Online expand Partition 2 (Alpine-Slim ext4 root) to fill 100% of the USB SSD / drive
+set -eu
+
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo "$0" "$@"
+fi
+
+ROOT_DEV="$(findmnt -n -o SOURCE / 2>/dev/null || awk '$2=="/"{print $1}' /proc/mounts | head -n1)"
+case "$ROOT_DEV" in
+    /dev/mmcblk*p[0-9]*|/dev/nvme*n*p[0-9]*|/dev/loop*p[0-9]*)
+        PART_NUM="${ROOT_DEV##*p}"
+        DISK_DEV="${ROOT_DEV%p"$PART_NUM"}"
+        ;;
+    /dev/*[0-9])
+        PART_NUM="$(printf '%s' "$ROOT_DEV" | sed 's/^.*[^0-9]//')"
+        DISK_DEV="${ROOT_DEV%"$PART_NUM"}"
+        ;;
+    *)
+        echo "ERROR: Unrecognized root device: $ROOT_DEV"
+        exit 1
+        ;;
+esac
+
+PART_BN="$(basename "$ROOT_DEV")"
+START_LBA="$(cat "/sys/class/block/${PART_BN}/start")"
+
+echo "[*] Expanding $ROOT_DEV (Disk: $DISK_DEV, Partition #$PART_NUM, Start LBA: $START_LBA) to 100%..."
+sgdisk -e "$DISK_DEV"
+sgdisk -d "$PART_NUM" -n "${PART_NUM}:${START_LBA}:0" -t "${PART_NUM}:8300" -c "${PART_NUM}:ALPINE_ROOT" "$DISK_DEV"
+partprobe "$DISK_DEV" 2>/dev/null || partx -u "$DISK_DEV" 2>/dev/null || true
+resize2fs "$ROOT_DEV"
+echo ""
+df -h /

@@ -1,0 +1,15 @@
+[begin] (Debian Fluxbox)
+    [exec] (App Launcher - Rofi) {rofi -show drun}
+    [exec] (Terminal - st) {st -e /usr/local/bin/stick-welcome}
+    [exec] (Falkon Browser) {falkon}
+    [exec] (File Manager - xfe) {xfe}
+    [exec] (Wi-Fi Connect) {st -t "Wi-Fi Setup" -e sh -c "sudo /usr/local/bin/connect-wifi; printf '\nPress Enter...'; read _"}
+    [exec] (Audio Mixer) {st -t "ALSA Mixer" -e alsamixer}
+    [separator]
+    [exec] (Expand USB Disk 100%) {st -t "Expand Root" -e sh -c "sudo /usr/local/sbin/expand-rootfs; printf '\nPress Enter...'; read _"}
+    [exec] (Install to 8GB eMMC) {st -t "Install to eMMC" -e sh -c "sudo /usr/local/sbin/install-to-emmc; printf '\nPress Enter...'; read _"}
+    [separator]
+    [restart] (Restart Fluxbox)
+    [exec] (Reboot) {sudo reboot}
+    [exec] (Power Off) {sudo poweroff}
+[end]

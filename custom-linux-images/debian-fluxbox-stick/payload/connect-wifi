@@ -1,0 +1,119 @@
+#!/bin/sh
+# Lightweight on-demand Wi-Fi manager for Realtek RTL8723BS (0 background RAM when idle/offline!)
+# Usage:
+#   doas connect-wifi                 -> Scan & connect interactively
+#   doas connect-wifi "SSID" "PASS"   -> Connect directly
+#   doas connect-wifi --boot-enable   -> Auto-connect saved Wi-Fi on boot
+#   doas connect-wifi --off           -> Disconnect & stop wpa_supplicant/udhcpc (0 RAM)
+set -eu
+
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo "$0" "$@"
+fi
+
+WPA_CONF="/etc/wpa_supplicant/wpa_supplicant.conf"
+IFACE="${WIFI_IFACE:-}"
+
+find_iface() {
+    modprobe r8723bs 2>/dev/null || true
+    for d in /sys/class/net/*; do
+        [ -e "$d" ] || continue
+        n="${d##*/}"
+        if [ -d "$d/wireless" ] || [ -d "$d/phy80211" ]; then
+            IFACE="$n"
+            return 0
+        fi
+    done
+    return 1
+}
+
+if [ "${1:-}" = "--off" ]; then
+    killall udhcpc wpa_supplicant 2>/dev/null || true
+    find_iface && ip link set "$IFACE" down 2>/dev/null || true
+    echo "[OK] Wi-Fi stopped (0 background RAM in use)."
+    exit 0
+fi
+
+if [ "${1:-}" = "--boot-enable" ]; then
+    rc-update add wpa_supplicant default
+    cat > /etc/local.d/wifi-dhcp.start <<'EOF'
+#!/bin/sh
+for i in 1 2 3 4 5; do
+    for d in /sys/class/net/*; do
+        if [ -d "$d/wireless" ] || [ -d "$d/phy80211" ]; then
+            udhcpc -b -i "${d##*/}" >/dev/null 2>&1 &
+            exit 0
+        fi
+    done
+    sleep 1
+done
+EOF
+    chmod 0755 /etc/local.d/wifi-dhcp.start
+    rc-update add local default 2>/dev/null || true
+    echo "[OK] Saved Wi-Fi will auto-connect on boot."
+    exit 0
+fi
+
+if ! find_iface; then
+    echo "ERROR: No wireless interface detected (checked r8723bs & /sys/class/net/*/wireless)."
+    ip link
+    exit 1
+fi
+
+ip link set "$IFACE" up
+iw dev "$IFACE" set power_save off 2>/dev/null || true
+
+SSID="${1:-}"
+PASS="${2:-}"
+
+if [ -z "$SSID" ]; then
+    echo "=== Scanning Wi-Fi networks on $IFACE ==="
+    iw dev "$IFACE" scan 2>/dev/null | awk '
+        /^BSS / { bssid=$2 }
+        /signal:/ { sig=$2 " " $3 }
+        /SSID:/ { sub(/^[[:space:]]*SSID:[[:space:]]*/, ""); if ($0 != "") printf "  %-32s  (%s)\n", $0, sig }
+    ' | sort -u || true
+    echo ""
+    printf "Enter Wi-Fi SSID (leave blank to reuse saved %s): " "$WPA_CONF"
+    read -r SSID
+    if [ -n "$SSID" ]; then
+        printf "Enter Wi-Fi Password (leave blank for open network): "
+        stty -echo 2>/dev/null || true
+        read -r PASS
+        stty echo 2>/dev/null || true
+        echo ""
+    fi
+fi
+
+mkdir -p /etc/wpa_supplicant
+if [ -n "$SSID" ]; then
+    if [ -n "$PASS" ]; then
+        wpa_passphrase "$SSID" "$PASS" > "$WPA_CONF"
+    else
+        cat > "$WPA_CONF" <<EOF
+network={
+    ssid="$SSID"
+    key_mgmt=NONE
+}
+EOF
+    fi
+    chmod 0600 "$WPA_CONF"
+fi
+
+if [ ! -s "$WPA_CONF" ]; then
+    echo "ERROR: No Wi-Fi config found at $WPA_CONF."
+    exit 1
+fi
+
+killall udhcpc wpa_supplicant 2>/dev/null || true
+sleep 0.5
+echo "[*] Starting wpa_supplicant on $IFACE..."
+wpa_supplicant -B -i "$IFACE" -c "$WPA_CONF"
+sleep 2
+echo "[*] Requesting DHCP lease via udhcpc..."
+udhcpc -i "$IFACE" -n -q
+
+echo ""
+echo "[OK] Connected on $IFACE!"
+ip -4 addr show dev "$IFACE"
+echo "Tip: Run 'sudo connect-wifi --boot-enable' to auto-connect on boot, or 'sudo connect-wifi --off' to stop."

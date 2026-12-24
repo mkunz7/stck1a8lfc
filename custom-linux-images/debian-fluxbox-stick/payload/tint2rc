@@ -1,0 +1,105 @@
+# MX-Comfort inspired Tint2 bottom panel: Start icon + taskbar + tray + CPU/RAM + Wi-Fi/Sound icons + clock
+rounded = 0
+border_width = 0
+background_color = #20242c 96
+
+panel_items = PTSEPPPC
+panel_size = 100% 34
+panel_margin = 0 0
+panel_padding = 6 2 6
+panel_position = bottom center horizontal
+panel_layer = top
+font_shadow = 0
+
+# Background #1: Icon button
+rounded = 4
+border_width = 1
+background_color = #2d3442 100
+border_color = #4c78cc 100
+
+# Background #2: Active taskbar window pill
+rounded = 3
+border_width = 0
+background_color = #363d4a 100
+border_color = #4c78cc 100
+
+# Background #3: Subtle tray-area icon button
+rounded = 4
+border_width = 0
+background_color = #282d38 100
+border_color = #3b4252 100
+
+# Start Menu Button (P #1)
+button = new
+button_icon = /usr/local/share/tint2-icons/start.png
+button_tooltip = Applications Menu (Super+Space)
+button_background_id = 1
+button_padding = 6 4
+button_max_icon_size = 20
+button_lclick_command = rofi -show drun
+button_rclick_command = rofi -show run
+
+# Taskbar
+taskbar_mode = single_desktop
+taskbar_padding = 6 2 4
+taskbar_name = 0
+task_maximum_size = 210 28
+task_padding = 8 2 6
+task_font = DejaVu Sans 10
+task_font_color = #b8c0ce 100
+task_active_font_color = #ffffff 100
+task_background_id = 0
+task_active_background_id = 2
+
+# System tray
+systray_padding = 4 2 4
+systray_icon_size = 18
+
+# Executor: CPU & RAM % widget (E)
+execp = new
+execp_command = /usr/local/bin/tint2-sysmon
+execp_interval = 2
+execp_has_icon = 0
+execp_cache_icon = 0
+execp_continuous = 0
+execp_markup = 0
+execp_tooltip = CPU and Memory Usage (click for top)
+execp_font = DejaVu Sans Mono Bold 10
+execp_font_color = #00ff66 100
+execp_padding = 8 2
+execp_background_id = 0
+execp_lclick_command = st -e top
+
+# Wi-Fi Button (P #2)
+button = new
+button_icon = /usr/local/share/tint2-icons/wifi.png
+button_tooltip = Connect / Configure Wi-Fi (RTL8723BS)
+button_background_id = 3
+button_padding = 5 4
+button_max_icon_size = 20
+button_lclick_command = st -t "Wi-Fi Setup" -e sh -c "sudo /usr/local/bin/connect-wifi; printf '\nPress Enter...'; read _"
+
+# Bluetooth Button (P #3)
+button = new
+button_icon = /usr/local/share/tint2-icons/bluetooth.png
+button_tooltip = Connect Bluetooth Controller / Device
+button_background_id = 3
+button_padding = 5 4
+button_max_icon_size = 20
+button_lclick_command = st -t "Bluetooth Setup" -e sh -c "sudo /usr/local/bin/connect-bt; printf '\nPress Enter...'; read _"
+
+# Sound Button (P #4)
+button = new
+button_icon = /usr/local/share/tint2-icons/sound.png
+button_tooltip = ALSA Audio Mixer (alsamixer)
+button_background_id = 3
+button_padding = 5 4
+button_max_icon_size = 20
+button_lclick_command = st -t "ALSA Mixer" -e alsamixer
+
+# Clock
+time1_format = %H:%M
+time1_font = DejaVu Sans Bold 10
+clock_font_color = #eceff4 100
+clock_padding = 8 2
+clock_lclick_command = gsimplecal

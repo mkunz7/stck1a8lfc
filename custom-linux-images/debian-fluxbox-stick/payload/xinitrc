@@ -1,0 +1,10 @@
+#!/bin/sh
+# ~/.xinitrc for Debian 13 + Fluxbox + Rofi + Tint2 + Fastfetch
+[ -f "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources" 2>/dev/null || true
+xsetroot -solid "#181825" 2>/dev/null || true
+xset s off -dpms 2>/dev/null || true
+
+tint2 &
+st -t "Debian Fluxbox - Compute Stick" -g 82x22+36+36 -e /usr/local/bin/stick-welcome &
+
+exec fluxbox

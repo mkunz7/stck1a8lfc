@@ -1,5 +1,7 @@
 # Tiny CorePure64 17.1 + FLWM + On-Demand QEMU/KVM for Intel Compute Stick (`STCK1A8LFC`)
 
+Warning: Tiny Core is not for the weak, you may want to consider the debian build. I haven't tested much. 
+
 An **ultra-minimal 64-bit Tiny Core Linux 17.1 (`Linux 6.18.35-tinycore64`) + `Xfbdev` + `FLWM` + On-Demand QEMU 11.1.2 / KVM** distribution custom-built for the 1st-Gen Bay Trail-T **Intel Compute Stick `STCK1A8LFC`** (`Intel Atom Z3735F`, `1 GB` DDR3L RAM, `8 GB` eMMC).
 
 By rendering directly onto the UEFI GOP / Intel `i915` KMS framebuffer with **`Xfbdev` (`TinyX` / `KDrive`, ~`3.5 MiB` RSS)** and keeping heavy suites (**QEMU 11.1.2 + KVM**, **Dillo**, **Fluff**, **Wi-Fi**, **ALSA**) as **on-demand SquashFS extensions** stored on disk (`0 Bytes` of RAM used at boot), this build achieves **`51–80 MiB` `free -m` `used` (`856–885 MiB` `MemAvailable` out of `979 MiB`)** at a full graphical desktop while consuming only **`188 MiB`** of total disk space!

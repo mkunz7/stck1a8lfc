@@ -1,5 +1,7 @@
 # Alpine Linux 3.25 (Full 3D + NetworkManager) + FLWM + QEMU/KVM for Intel Compute Stick (`STCK1A8LFC`)
 
+Warning: Not tested.
+
 A full-featured, lightweight **64-bit Alpine Linux 3.25 (`linux-lts`) + FLWM + Mesa 3D + NetworkManager + QEMU/KVM** distribution built for the 1st-Gen Bay Trail-T **Intel Compute Stick `STCK1A8LFC`** (`Intel Atom Z3735F`, `1 GB` DDR3L RAM, `8 GB` eMMC) — and compatible with the 2 GB `STCK1A32WFC` and other 32-bit/64-bit UEFI Bay Trail & Cherry Trail mini-PCs.
 
 Unlike the stripped `alpine-slim-flwm-stick` and `tinycore-flwm-stick` variants, this edition keeps **always-on Intel HD Graphics Gen7 3D OpenGL (`Mesa crocus`) + VA-API hardware video decoding**, **`NetworkManager` (`nmtui` curses Wi-Fi UI)**, **Bluetooth (`bluez`)**, **`eudev`**, **`PCManFM`**, and **`xterm`**, while still idling around **`~195–210 MiB` (`free -m` `used`)** and bundling **QEMU 11.1.4 + KVM + OVMF** out of the box.
